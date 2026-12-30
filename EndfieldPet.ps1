@@ -590,7 +590,7 @@ function Get-RenderSize([IntPtr]$hwnd, [int]$winW, [int]$winH) {
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
                         <Button x:Name="BtnRefresh" Style="{StaticResource EfIconBtn}" Content="R" ToolTip="重新检测游戏窗口" Margin="0,0,4,0"/>
                         <Button x:Name="BtnMin"     Style="{StaticResource EfIconBtn}" Content="_" ToolTip="缩到系统托盘" Margin="0,0,4,0"/>
-                        <Button x:Name="BtnClose"   Style="{StaticResource EfIconBtn}" Content="X" ToolTip="缩到系统托盘（右键托盘可退出）"/>
+                        <Button x:Name="BtnClose"   Style="{StaticResource EfIconBtn}" Content="X" ToolTip="退出工具（桌宠裁剪效果会保留，仅失去 Alt 拖动）"/>
                     </StackPanel>
                 </Grid>
 
@@ -919,7 +919,7 @@ function Hide-ToTray {
 $TitleBar.Add_MouseLeftButtonDown({ $win.DragMove() })
 $BtnRefresh.Add_Click({ Refresh-Detection })
 $BtnMin.Add_Click({ Hide-ToTray })
-$BtnClose.Add_Click({ Hide-ToTray })
+$BtnClose.Add_Click({ $win.Close() })
 $BtnHideTray.Add_Click({ Hide-ToTray })
 
 $BtnGolden.Add_Click({
@@ -980,20 +980,13 @@ $miGolden.Add_Click({
     Sync-Sliders; Apply-PetCrop $true
 })
 $miRestore.Add_Click({ Restore-Window })
-$miExit.Add_Click({
-    $script:allowExit = $true
+$miExit.Add_Click({ $win.Close() })
+
+# 关闭 = 直接退出（X 按钮 / Alt+F4 / 托盘退出统一走这里）；缩到托盘请用 "_" 按钮
+$win.Add_Closing({
     [EndfieldWinApi]::StopAltDrag()
     $notifyIcon.Visible = $false
     $notifyIcon.Dispose()
-    $win.Close()
-})
-
-$win.Add_Closing({
-    param($s, $e)
-    if (-not $script:allowExit) {
-        $e.Cancel = $true
-        Hide-ToTray
-    }
 })
 
 # 监听重复启动的唤醒信号：把已运行的面板从托盘中拉回前台
