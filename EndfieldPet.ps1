@@ -361,7 +361,7 @@ $script:I18N = @{
         LangBtn        = "EN"
         SubTitle       = "ENDFIELD INDUSTRIES · VIEWPORT CONTROLLER"
         TipRefresh     = "重新检测游戏窗口"
-        TipMin         = "缩到系统托盘（保持 Alt+左键 拖动）"
+        TipMin         = "最小化到任务栏"
         TipClose       = "退出工具（桌宠裁剪效果会保留，仅失去 Alt 拖动）"
         Sec1Right      = "零黑屏 · 点击即生效"
         BtnGolden      = "▶  黄金竖屏桌宠  [ 左25% / 右21% ]"
@@ -422,7 +422,7 @@ $script:I18N = @{
         LangBtn        = "中"
         SubTitle       = "ENDFIELD INDUSTRIES · VIEWPORT CONTROLLER"
         TipRefresh     = "Rescan game window"
-        TipMin         = "Minimize to tray (keeps Alt+Drag active)"
+        TipMin         = "Minimize to taskbar"
         TipClose       = "Exit tool (crop stays active, Alt+Drag stops)"
         Sec1Right      = "Zero Black Screen · Instant"
         BtnGolden      = "▶  GOLDEN PORTRAIT  [ L:25% / R:21% ]"
@@ -1423,7 +1423,7 @@ function Hide-ToTray {
 # ==================== 事件绑定 ====================
 $TitleBar.Add_MouseLeftButtonDown({ $win.DragMove() })
 $BtnRefresh.Add_Click({ Refresh-Detection })
-$BtnMin.Add_Click({ Hide-ToTray })
+$BtnMin.Add_Click({ $win.WindowState = [System.Windows.WindowState]::Minimized })
 $BtnClose.Add_Click({ $win.Close() })
 $BtnHideTray.Add_Click({ Hide-ToTray })
 $BtnUpdate.Add_Click({ Start-UpdateCheck })
@@ -1552,8 +1552,8 @@ $BtnBL.Add_Click({ $script:cfg.Dock = 3; $script:cfg.CustomX = $null; $script:cf
 $BtnBR.Add_Click({ $script:cfg.Dock = 0; $script:cfg.CustomX = $null; $script:cfg.CustomY = $null; Apply-PetCrop $true })
 $BtnRestore.Add_Click({ Restore-Window })
 
-$notifyIcon.Add_DoubleClick({ $win.Show(); $win.Activate() })
-$miShow.Add_Click({ $win.Show(); $win.Activate() })
+$notifyIcon.Add_DoubleClick({ $win.Show(); $win.WindowState = [System.Windows.WindowState]::Normal; $win.Activate() | Out-Null })
+$miShow.Add_Click({ $win.Show(); $win.WindowState = [System.Windows.WindowState]::Normal; $win.Activate() | Out-Null })
 $miGolden.Add_Click({
     $script:cfg.LeftPct = 25; $script:cfg.RightPct = 21; $script:cfg.Corner = 24
     Sync-Controls; Apply-PetCrop $true
@@ -1577,6 +1577,7 @@ $win.Add_Closing({
     [EndfieldWinApi]::StopAltDrag()
     $notifyIcon.Visible = $false
     $notifyIcon.Dispose()
+    if ($script:wpfApp) { $script:wpfApp.Shutdown() }
 })
 
 # 主循环定时器：1) 唤醒信号  2) 拖动结束坐标保存  3) 异步更新检查完成回调
@@ -1638,8 +1639,16 @@ Sync-Controls
 Apply-Language
 Render-Profiles
 $win.Add_Loaded({ Refresh-Detection })
+
+$script:wpfApp = [System.Windows.Application]::Current
+if (-not $script:wpfApp) {
+    $script:wpfApp = New-Object System.Windows.Application
+}
+$script:wpfApp.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
+
 try {
-    $win.ShowDialog() | Out-Null
+    $win.Show()
+    $script:wpfApp.Run() | Out-Null
 } finally {
     $mainTimer.Stop()
     if ($script:WakeEvent) { $script:WakeEvent.Dispose() }
