@@ -111,12 +111,17 @@ public class EndfieldWinApi {
     [DllImport("gdi32.dll")]  public static extern IntPtr CreateRoundRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
     [DllImport("user32.dll", SetLastError = true)] public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
-    [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
 
     [StructLayout(LayoutKind.Sequential)] public struct RECT  { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
 
     public const int  GWL_STYLE      = -16;
     public const int  GWL_EXSTYLE    = -20;
@@ -130,30 +135,50 @@ public class EndfieldWinApi {
     public const long WS_EX_TRANSPARENT = 0x00000020L;
     public const long WS_EX_LAYERED     = 0x00080000L;
     public const uint LWA_ALPHA         = 0x00000002;
-    public const uint WM_MOUSEMOVE      = 0x0200;
-    public const uint WM_MOUSEWHEEL     = 0x020A;
+    public const uint MOUSEEVENTF_WHEEL = 0x0800;
 
-    public static void SendKeepAlivePulse(IntPtr hwnd) {
+    public static uint GetIdleSeconds() {
+        LASTINPUTINFO info = new LASTINPUTINFO();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+        if (!GetLastInputInfo(ref info)) return 0;
+        uint elapsedMs = unchecked((uint)Environment.TickCount - info.dwTime);
+        return elapsedMs / 1000;
+    }
+
+    // Beta：MaaEnd 同源 Seize 瞬闪滚轮保活（瞬移到桌宠可见中心上下轻滚 1 格并 0.18s 内还原鼠标与前台焦点）
+    public static void SendKeepAlivePulse(IntPtr hwnd, int visCenterOffsetX, int visCenterOffsetY) {
         if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return;
         RECT r;
         if (!GetWindowRect(hwnd, out r)) return;
-        int sx = (r.Left + r.Right) / 2;
-        int sy = (r.Top + r.Bottom) / 2;
-        int cw = Math.Max(10, (r.Right - r.Left) / 2);
-        int ch = Math.Max(10, (r.Bottom - r.Top) / 2);
-        IntPtr lParamScreen = (IntPtr)((sy << 16) | (sx & 0xFFFF));
-        IntPtr lParamClient1 = (IntPtr)((ch << 16) | (cw & 0xFFFF));
-        IntPtr lParamClient2 = (IntPtr)((ch << 16) | ((cw + 1) & 0xFFFF));
-        IntPtr wWheelUp   = (IntPtr)(120 << 16);
-        IntPtr wWheelDown = (IntPtr)((-120) << 16);
+        int tx = r.Left + visCenterOffsetX;
+        int ty = r.Top  + visCenterOffsetY;
 
         ThreadPool.QueueUserWorkItem(_ => {
             try {
-                PostMessage(hwnd, WM_MOUSEMOVE, IntPtr.Zero, lParamClient1);
-                PostMessage(hwnd, WM_MOUSEWHEEL, wWheelUp, lParamScreen);
-                Thread.Sleep(400);
-                PostMessage(hwnd, WM_MOUSEWHEEL, wWheelDown, lParamScreen);
-                PostMessage(hwnd, WM_MOUSEMOVE, IntPtr.Zero, lParamClient2);
+                IntPtr prevFg = GetForegroundWindow();
+                POINT prevPt;
+                bool hasPt = GetCursorPos(out prevPt);
+
+                // 若当前开启了鼠标穿透，先临时关闭 0.18s 以接收真实滚轮事件
+                long ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+                bool wasPass = (ex & WS_EX_TRANSPARENT) != 0;
+                if (wasPass) {
+                    SetWindowLongPtr(hwnd, GWL_EXSTYLE, (IntPtr)(ex & ~WS_EX_TRANSPARENT));
+                }
+
+                SetCursorPos(tx, ty);
+                SetForegroundWindow(hwnd);
+                Thread.Sleep(40);
+                mouse_event(MOUSEEVENTF_WHEEL, 0, 0, 120, UIntPtr.Zero);
+                Thread.Sleep(110);
+                mouse_event(MOUSEEVENTF_WHEEL, 0, 0, -120, UIntPtr.Zero);
+                Thread.Sleep(30);
+
+                if (wasPass) {
+                    SetWindowLongPtr(hwnd, GWL_EXSTYLE, (IntPtr)ex);
+                }
+                if (hasPt) SetCursorPos(prevPt.X, prevPt.Y);
+                if (prevFg != IntPtr.Zero && prevFg != hwnd) SetForegroundWindow(prevFg);
             } catch {}
         });
     }
@@ -319,6 +344,8 @@ if (Test-Path $cfgFile) {
 
 $script:lastCropLeft = 0
 $script:lastCropTop  = 0
+$script:lastVisCenterX = 200
+$script:lastVisCenterY = 200
 $script:latestReleaseUrl = $null
 
 function Save-Config {
@@ -349,8 +376,8 @@ $script:I18N = @{
         ChkTop         = "始终置顶"
         ChkPass        = "鼠标穿透"
         TipPass        = "开启后鼠标直接穿透桌宠防误点；可从右下角托盘关闭，Alt+左键仍可拖动"
-        ChkKeepAlive   = "防AFK保活"
-        TipKeepAlive   = "实验性：每 3 分钟后台发送一次轻微滚轮上下微调，不抢鼠标焦点（缩到托盘仍生效）"
+        ChkKeepAlive   = "防AFK(Beta)"
+        TipKeepAlive   = "Beta：仅当你超过 30 秒没碰键鼠且距上次满 5 分钟时，瞬闪滚轮微调 1 格并原样还回鼠标和焦点"
         Sec3Right      = "左键套用 · 右键删除"
         ProfileEmpty   = "暂无已保存配置，调整好参数后在下方保存"
         ProfilePh      = "输入配置名称（如：洛茜 / 拍照）"
@@ -371,7 +398,7 @@ $script:I18N = @{
         TrayShow       = "显示终末地终端面板"
         TrayGolden     = "黄金竖屏 (左25% / 右21%)"
         TrayPass       = "鼠标穿透（防误点）"
-        TrayKeepAlive  = "防 AFK 保活（每3分钟）"
+        TrayKeepAlive  = "防 AFK 保活 (Beta · 闲置触发)"
         TrayRestore    = "一键还原游戏窗口"
         TrayExit       = "彻底退出工具"
         TrayTip        = "已最小化到右下角托盘，Alt+左键仍可自由拖动桌宠"
@@ -380,7 +407,7 @@ $script:I18N = @{
         StLinked       = "LINKED // 已连接 Endfield 窗口"
         StActive       = "ACTIVE // 桌宠视口已锁定 · Alt+左键可自由拖动"
         StDragSaved    = "SAVED // 已记住新的拖动位置"
-        StKeepAliveOn  = "ALIVE // 已开启防 AFK 保活（已发送一次轻微滚轮测试）"
+        StKeepAliveOn  = "BETA // 已开启防 AFK（已瞬闪测试一次，之后仅在闲置时触发）"
         StKeepAliveOff = "ALIVE // 已关闭防 AFK 保活"
         StReset        = "RESET // 游戏窗口已完整还原"
         StDenied       = "DENIED // 权限不足，请以管理员身份运行本工具"
@@ -410,8 +437,8 @@ $script:I18N = @{
         ChkTop         = "Always Top"
         ChkPass        = "Click-Through"
         TipPass        = "Ignore mouse clicks on the pet; toggle off via system tray. Alt+Drag still works"
-        ChkKeepAlive   = "Anti-AFK"
-        TipKeepAlive   = "Experimental: sends a subtle background wheel pulse every 3 min without stealing focus (works in tray)"
+        ChkKeepAlive   = "AFK (Beta)"
+        TipKeepAlive   = "Beta: only when idle >30s and every 5m, briefly nudges wheel 1 notch then restores cursor & focus"
         Sec3Right      = "L-Click Apply · R-Click Delete"
         ProfileEmpty   = "No saved profiles yet. Tune parameters and save below."
         ProfilePh      = "Profile name (e.g. Rossi / Photo)"
@@ -432,7 +459,7 @@ $script:I18N = @{
         TrayShow       = "Show Terminal Panel"
         TrayGolden     = "Golden Portrait (25% / 21%)"
         TrayPass       = "Click-Through Mode"
-        TrayKeepAlive  = "Anti-AFK Keep-Alive (3m)"
+        TrayKeepAlive  = "Anti-AFK (Beta · Idle Only)"
         TrayRestore    = "Restore Game Window"
         TrayExit       = "Exit Tool"
         TrayTip        = "Minimized to tray. Alt+LMB drag stays active."
@@ -441,7 +468,7 @@ $script:I18N = @{
         StLinked       = "LINKED // Connected to Endfield window"
         StActive       = "ACTIVE // Pet viewport locked · Alt+LMB to drag"
         StDragSaved    = "SAVED // Custom drag position remembered"
-        StKeepAliveOn  = "ALIVE // Anti-AFK enabled (test wheel pulse sent)"
+        StKeepAliveOn  = "BETA // Anti-AFK on (test pulse sent; auto-runs only when idle)"
         StKeepAliveOff = "ALIVE // Anti-AFK disabled"
         StReset        = "RESET // Game window restored"
         StDenied       = "DENIED // Run as Administrator to control game window"
@@ -1198,8 +1225,10 @@ function Apply-PetCrop([bool]$reposition = $true) {
     $visW = $cropRight - $cropLeft
     $visH = $cropBottom - $cropTop
 
-    $script:lastCropLeft = $cropLeft
-    $script:lastCropTop  = $cropTop
+    $script:lastCropLeft   = $cropLeft
+    $script:lastCropTop    = $cropTop
+    $script:lastVisCenterX = [int]($cropLeft + $visW / 2)
+    $script:lastVisCenterY = [int]($cropTop  + $visH / 2)
 
     $zOrder = if ($script:cfg.TopMost) { [EndfieldWinApi]::HWND_TOPMOST } else { [EndfieldWinApi]::HWND_NOTOPMOST }
 
@@ -1476,7 +1505,7 @@ function Set-KeepAliveState([bool]$enabled) {
     if ($enabled) {
         $script:lastKeepAliveAt = [DateTime]::UtcNow
         $h = Get-TargetWindow
-        if ($h -ne [IntPtr]::Zero) { [EndfieldWinApi]::SendKeepAlivePulse($h) }
+        if ($h -ne [IntPtr]::Zero) { [EndfieldWinApi]::SendKeepAlivePulse($h, $script:lastVisCenterX, $script:lastVisCenterY) }
         Set-Status (T "StKeepAliveOn") "#4ADE80"
     } else {
         Set-Status (T "StKeepAliveOff") "#FFE600"
@@ -1569,10 +1598,10 @@ $mainTimer.Add_Tick({
         Set-Status (T "StDragSaved") "#4ADE80"
     }
 
-    if ($script:cfg.KeepAlive -and (([DateTime]::UtcNow - $script:lastKeepAliveAt).TotalSeconds -ge 180)) {
+    if ($script:cfg.KeepAlive -and (([DateTime]::UtcNow - $script:lastKeepAliveAt).TotalSeconds -ge 300) -and ([EndfieldWinApi]::GetIdleSeconds() -ge 30)) {
         $script:lastKeepAliveAt = [DateTime]::UtcNow
         $kh = Get-TargetWindow
-        if ($kh -ne [IntPtr]::Zero) { [EndfieldWinApi]::SendKeepAlivePulse($kh) }
+        if ($kh -ne [IntPtr]::Zero) { [EndfieldWinApi]::SendKeepAlivePulse($kh, $script:lastVisCenterX, $script:lastVisCenterY) }
     }
 
     if ($script:updSync.Done) {
