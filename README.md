@@ -63,6 +63,10 @@
 - [ ] **自定义透明 PNG 相框叠加层**：将游戏内相框素材作为穿透悬浮层叠在桌宠外围
 - [ ] **更多官方界面演示 GIF**
 
+## 作者 / 交流
+
+- **Bilibili**：[绯想焰红（UID: 13145242）](https://space.bilibili.com/13145242)
+
 ## License
 
 [MIT](./LICENSE)
