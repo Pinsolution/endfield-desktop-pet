@@ -13,7 +13,7 @@ param(
     [switch]$NoElevate
 )
 
-$AppVersion = "1.1.1"
+$AppVersion = "1.2.0"
 $RepoSlug   = "Pinsolution/endfield-desktop-pet"
 
 # 检测是否以 ps2exe 编译的单文件 exe 运行
@@ -389,6 +389,19 @@ $script:I18N = @{
         BtnBR          = "↘ 右下"
         BtnRestore     = "RESET // 一键还原游戏窗口"
         BtnHideTray    = "缩到托盘"
+        Sec5Right      = "需先关游戏 · 全量备份 video/分辨率键"
+        BtnSavePlay    = "存为[游玩画质]"
+        BtnSavePet     = "存为[桌宠画质]"
+        BtnLoadPlay    = "⚡ 切回游玩画质"
+        BtnLoadPet     = "⚡ 切到桌宠画质"
+        GfxNotSaved    = "未存"
+        GfxNeedClose   = "请先关闭 Endfield 游戏，再切换/保存画质快照（否则会被覆盖）"
+        GfxNoReg       = "未找到终末地注册表画质项"
+        GfxSaved       = "已保存「{0}」快照（共 {1} 项 · {2}）"
+        GfxLoaded      = "已切换为「{0}」（写入 {1} 项 · {2}），现在可开游戏！"
+        GfxNoSnap      = "尚未保存「{0}」快照，请先在游戏调好画质、关闭游戏后再点保存"
+        GfxPlayName    = "游玩画质"
+        GfxPetName     = "桌宠画质"
         BtnCheckUpd    = "检查更新"
         CheckingUpd    = "检查中..."
         UpdLatest      = "已是最新版本 (v$AppVersion)"
@@ -450,6 +463,19 @@ $script:I18N = @{
         BtnBR          = "↘ BR"
         BtnRestore     = "RESET // Restore Game Window"
         BtnHideTray    = "To Tray"
+        Sec5Right      = "Close game first · Full video/res snapshot"
+        BtnSavePlay    = "Save [Play GFX]"
+        BtnSavePet     = "Save [Pet GFX]"
+        BtnLoadPlay    = "⚡ Load Play GFX"
+        BtnLoadPet     = "⚡ Load Pet GFX"
+        GfxNotSaved    = "Empty"
+        GfxNeedClose   = "Close Endfield first before saving/switching graphics snapshot"
+        GfxNoReg       = "Endfield graphics registry key not found"
+        GfxSaved       = "Saved '{0}' snapshot ({1} keys · {2})"
+        GfxLoaded      = "Switched to '{0}' ({1} keys · {2}) — launch game now!"
+        GfxNoSnap      = "No '{0}' snapshot yet. Set it in-game, close game, then Save."
+        GfxPlayName    = "Play GFX"
+        GfxPetName     = "Pet GFX"
         BtnCheckUpd    = "Check Update"
         CheckingUpd    = "Checking..."
         UpdLatest      = "Up to date (v$AppVersion)"
@@ -982,6 +1008,35 @@ function Get-RenderSize([IntPtr]$hwnd, [int]$winW, [int]$winH) {
                     <Button x:Name="BtnBR" Grid.Column="6" Style="{StaticResource EfSubBtn}" Content="↘ 右下"/>
                 </Grid>
 
+                <!-- 05 // 游戏画质快照 -->
+                <Grid Margin="0,0,0,6">
+                    <TextBlock Text="05 // GAME GFX SNAPSHOT" Foreground="#FFE600" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold"/>
+                    <TextBlock x:Name="LblSec5Right" Text="需先关游戏 · 全量备份 video/分辨率键" Foreground="#6B7280" FontSize="10.5" HorizontalAlignment="Right"/>
+                </Grid>
+
+                <Border Background="#15181F" BorderBrush="#282C38" BorderThickness="1" Padding="10,9" Margin="0,0,0,10">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="BtnLoadPlay" Grid.Column="0" Style="{StaticResource EfSubBtn}" Content="⚡ 切回游玩画质"/>
+                            <Button x:Name="BtnLoadPet"  Grid.Column="2" Style="{StaticResource EfSubBtn}" Content="⚡ 切到桌宠画质"/>
+                        </Grid>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="BtnSavePlay" Grid.Column="0" Style="{StaticResource EfIconBtn}" Height="24" Content="存为[游玩画质]" FontFamily="Microsoft YaHei UI" FontSize="10.5"/>
+                            <Button x:Name="BtnSavePet"  Grid.Column="2" Style="{StaticResource EfIconBtn}" Height="24" Content="存为[桌宠画质]" FontFamily="Microsoft YaHei UI" FontSize="10.5"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
                 <!-- 底部操作栏 -->
                 <Grid Margin="0,0,0,9">
                     <Grid.ColumnDefinitions>
@@ -1048,6 +1103,11 @@ $BtnTL           = $win.FindName("BtnTL")
 $BtnTR           = $win.FindName("BtnTR")
 $BtnBL           = $win.FindName("BtnBL")
 $BtnBR           = $win.FindName("BtnBR")
+$LblSec5Right    = $win.FindName("LblSec5Right")
+$BtnLoadPlay     = $win.FindName("BtnLoadPlay")
+$BtnLoadPet      = $win.FindName("BtnLoadPet")
+$BtnSavePlay     = $win.FindName("BtnSavePlay")
+$BtnSavePet      = $win.FindName("BtnSavePet")
 $BtnRestore      = $win.FindName("BtnRestore")
 $BtnHideTray     = $win.FindName("BtnHideTray")
 $TxtVersion      = $win.FindName("TxtVersion")
@@ -1150,6 +1210,10 @@ function Apply-Language {
     $BtnTR.Content            = T "BtnTR"
     $BtnBL.Content            = T "BtnBL"
     $BtnBR.Content            = T "BtnBR"
+    $LblSec5Right.Text        = T "Sec5Right"
+    $BtnSavePlay.Content      = T "BtnSavePlay"
+    $BtnSavePet.Content       = T "BtnSavePet"
+    Update-GfxButtons
     $BtnRestore.Content       = T "BtnRestore"
     $BtnHideTray.Content      = T "BtnHideTray"
     if (-not $script:latestReleaseUrl) { $BtnUpdate.Content = T "BtnCheckUpd" }
@@ -1330,6 +1394,111 @@ function Refresh-Detection {
         Set-Status (T "StLinked") "#4ADE80"
         $TxtSize.Text = "RENDER_CLIENT // $($ren.W)x$($ren.H) [READY]"
     }
+}
+
+# ==================== 游戏画质注册表全量快照 ====================
+function Get-EndfieldRegSubPath {
+    foreach ($sub in @("Software\Hypergryph\Endfield", "Software\Gryphline\Endfield")) {
+        $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($sub)
+        if ($k) { $k.Close(); return $sub }
+    }
+    return $null
+}
+
+function Get-GfxSnapPath([string]$slot) {
+    return (Join-Path $cfgDir "gfx_$slot.json")
+}
+
+function Get-GfxSummary([string]$slot) {
+    $path = Get-GfxSnapPath $slot
+    if (-not (Test-Path $path)) { return (T "GfxNotSaved") }
+    try {
+        $d = Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($d.Summary) { return $d.Summary }
+    } catch {}
+    return "OK"
+}
+
+function Update-GfxButtons {
+    $sPlay = Get-GfxSummary "play"
+    $sPet  = Get-GfxSummary "pet"
+    $BtnLoadPlay.Content = "$(T 'BtnLoadPlay') [$sPlay]"
+    $BtnLoadPet.Content  = "$(T 'BtnLoadPet') [$sPet]"
+}
+
+function Save-GfxSnapshot([string]$slot, [string]$labelKey) {
+    if ((Get-Process -Name "Endfield" -ErrorAction SilentlyContinue) -or (Get-TargetWindow) -ne [IntPtr]::Zero) {
+        Set-Status (T "GfxNeedClose") "#FACC15"
+        return
+    }
+    $sub = Get-EndfieldRegSubPath
+    if (-not $sub) { Set-Status (T "GfxNoReg") "#EF4444"; return }
+
+    $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($sub)
+    $entries = @()
+    $rw = $null; $rh = $null; $fs = $null
+    try {
+        foreach ($name in ($k.GetValueNames() | Where-Object { $_ -match '^(Screenmanager|video_)' } | Sort-Object)) {
+            $kind = $k.GetValueKind($name).ToString()
+            $val  = $k.GetValue($name)
+            if ($val -is [byte[]]) {
+                $val = [Convert]::ToBase64String($val)
+                $kind = "BinaryBase64"
+            }
+            $entries += [PSCustomObject]@{ Name = $name; Kind = $kind; Value = $val }
+            if ($name -like 'video_resolution_width_h*')  { $rw = $val }
+            if ($name -like 'video_resolution_height_h*') { $rh = $val }
+            if ($name -like 'video_full_screen_h*')       { $fs = $val }
+        }
+    } finally { $k.Close() }
+
+    $summary = if ($rw -and $rh) { "${rw}x${rh}" } else { "$($entries.Count)项" }
+    if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+    [PSCustomObject]@{
+        RegSubPath = $sub
+        SavedAt    = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+        Summary    = $summary
+        Entries    = $entries
+    } | ConvertTo-Json -Depth 4 | Set-Content -Path (Get-GfxSnapPath $slot) -Encoding UTF8
+
+    Update-GfxButtons
+    Set-Status ((T "GfxSaved") -f (T $labelKey), $entries.Count, $summary) "#4ADE80"
+}
+
+function Load-GfxSnapshot([string]$slot, [string]$labelKey) {
+    if ((Get-Process -Name "Endfield" -ErrorAction SilentlyContinue) -or (Get-TargetWindow) -ne [IntPtr]::Zero) {
+        Set-Status (T "GfxNeedClose") "#FACC15"
+        return
+    }
+    $path = Get-GfxSnapPath $slot
+    if (-not (Test-Path $path)) {
+        Set-Status ((T "GfxNoSnap") -f (T $labelKey)) "#FACC15"
+        return
+    }
+    $snap = Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    $sub  = if ($snap.RegSubPath) { $snap.RegSubPath } else { Get-EndfieldRegSubPath }
+    if (-not $sub) { Set-Status (T "GfxNoReg") "#EF4444"; return }
+
+    $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($sub, $true)
+    if (-not $k) { Set-Status (T "GfxNoReg") "#EF4444"; return }
+    $count = 0
+    try {
+        foreach ($e in $snap.Entries) {
+            if ($e.Kind -eq "BinaryBase64") {
+                $bytes = [Convert]::FromBase64String([string]$e.Value)
+                $k.SetValue($e.Name, $bytes, [Microsoft.Win32.RegistryValueKind]::Binary)
+            } elseif ($e.Kind -eq "DWord") {
+                $k.SetValue($e.Name, [int]$e.Value, [Microsoft.Win32.RegistryValueKind]::DWord)
+            } elseif ($e.Kind -eq "QWord") {
+                $k.SetValue($e.Name, [int64]$e.Value, [Microsoft.Win32.RegistryValueKind]::QWord)
+            } else {
+                $k.SetValue($e.Name, [string]$e.Value, [Microsoft.Win32.RegistryValueKind]::String)
+            }
+            $count++
+        }
+    } finally { $k.Close() }
+
+    Set-Status ((T "GfxLoaded") -f (T $labelKey), $count, $snap.Summary) "#4ADE80"
 }
 
 # ==================== 多套配置渲染 ====================
@@ -1549,6 +1718,10 @@ $BtnTL.Add_Click({ $script:cfg.Dock = 2; $script:cfg.CustomX = $null; $script:cf
 $BtnTR.Add_Click({ $script:cfg.Dock = 1; $script:cfg.CustomX = $null; $script:cfg.CustomY = $null; Apply-PetCrop $true })
 $BtnBL.Add_Click({ $script:cfg.Dock = 3; $script:cfg.CustomX = $null; $script:cfg.CustomY = $null; Apply-PetCrop $true })
 $BtnBR.Add_Click({ $script:cfg.Dock = 0; $script:cfg.CustomX = $null; $script:cfg.CustomY = $null; Apply-PetCrop $true })
+$BtnSavePlay.Add_Click({ Save-GfxSnapshot "play" "GfxPlayName" })
+$BtnSavePet.Add_Click({  Save-GfxSnapshot "pet"  "GfxPetName" })
+$BtnLoadPlay.Add_Click({ Load-GfxSnapshot "play" "GfxPlayName" })
+$BtnLoadPet.Add_Click({  Load-GfxSnapshot "pet"  "GfxPetName" })
 $BtnRestore.Add_Click({ Restore-Window })
 
 $notifyIcon.Add_DoubleClick({ $win.Show(); $win.WindowState = [System.Windows.WindowState]::Normal; $win.Activate() | Out-Null })
