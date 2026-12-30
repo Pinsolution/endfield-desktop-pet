@@ -13,6 +13,37 @@ param(
     [switch]$NoElevate
 )
 
+# 0. 单实例检测：重复启动时直接唤醒已运行的面板并退出（提权前检测，避免重复弹 UAC）
+$MutexName     = "Local\EndfieldDesktopPet_SingleInstance"
+$WakeEventName = "Local\EndfieldDesktopPet_WakeEvent"
+$script:AppMutex  = $null
+$script:WakeEvent = $null
+
+$everyone = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::WorldSid, $null)
+$mutexSec = New-Object System.Security.AccessControl.MutexSecurity
+$mutexSec.AddAccessRule((New-Object System.Security.AccessControl.MutexAccessRule($everyone, [System.Security.AccessControl.MutexRights]::FullControl, [System.Security.AccessControl.AccessControlType]::Allow)))
+$eventSec = New-Object System.Security.AccessControl.EventWaitHandleSecurity
+$eventSec.AddAccessRule((New-Object System.Security.AccessControl.EventWaitHandleAccessRule($everyone, [System.Security.AccessControl.EventWaitHandleRights]::FullControl, [System.Security.AccessControl.AccessControlType]::Allow)))
+
+$alreadyRunning = $false
+try {
+    $createdNew = $false
+    $script:AppMutex = New-Object System.Threading.Mutex($true, $MutexName, [ref]$createdNew, $mutexSec)
+    if (-not $createdNew) { $alreadyRunning = $true }
+} catch [System.UnauthorizedAccessException] {
+    $alreadyRunning = $true
+}
+
+if ($alreadyRunning) {
+    try {
+        $ev = [System.Threading.EventWaitHandle]::OpenExisting($WakeEventName)
+        $ev.Set() | Out-Null
+        $ev.Dispose()
+    } catch {}
+    if ($script:AppMutex) { $script:AppMutex.Dispose() }
+    exit 0
+}
+
 # 1. 自动请求管理员权限
 $identity  = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -24,10 +55,19 @@ if (-not $isAdmin -and -not $NoElevate) {
         $psi.FileName  = "powershell.exe"
         $psi.Arguments = "-STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
         $psi.Verb      = "runas"
+        # 释放互斥锁，交给提权后的新进程持有
+        $script:AppMutex.ReleaseMutex()
+        $script:AppMutex.Dispose()
+        $script:AppMutex = $null
         [System.Diagnostics.Process]::Start($psi) | Out-Null
         exit
-    } catch {}
+    } catch {
+        # 用户取消 UAC：以普通权限继续运行（仍持有互斥锁）
+    }
 }
+
+$createdEv = $false
+$script:WakeEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, $WakeEventName, [ref]$createdEv, $eventSec)
 
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
@@ -849,8 +889,14 @@ function Refresh-Detection {
 }
 
 # ==================== 系统托盘 ====================
+$iconPath = Join-Path $PSScriptRoot "assets\endfield-pet.ico"
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
-$notifyIcon.Icon = [System.Drawing.SystemIcons]::Application
+if (Test-Path $iconPath) {
+    $notifyIcon.Icon = New-Object System.Drawing.Icon($iconPath)
+    try { $win.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object System.Uri($iconPath))) } catch {}
+} else {
+    $notifyIcon.Icon = [System.Drawing.SystemIcons]::Application
+}
 $notifyIcon.Text = "ENDFIELD PET (Alt+左键拖动桌宠)"
 $notifyIcon.Visible = $true
 
@@ -950,6 +996,24 @@ $win.Add_Closing({
     }
 })
 
+# 监听重复启动的唤醒信号：把已运行的面板从托盘中拉回前台
+$wakeTimer = New-Object System.Windows.Threading.DispatcherTimer
+$wakeTimer.Interval = [TimeSpan]::FromMilliseconds(300)
+$wakeTimer.Add_Tick({
+    if ($script:WakeEvent -and $script:WakeEvent.WaitOne(0)) {
+        $win.Show()
+        $win.WindowState = 'Normal'
+        $win.Topmost = $true; $win.Activate() | Out-Null; $win.Topmost = $false
+    }
+})
+$wakeTimer.Start()
+
 Sync-Sliders
 $win.Add_Loaded({ Refresh-Detection })
-$win.ShowDialog() | Out-Null
+try {
+    $win.ShowDialog() | Out-Null
+} finally {
+    $wakeTimer.Stop()
+    if ($script:WakeEvent) { $script:WakeEvent.Dispose() }
+    if ($script:AppMutex)  { try { $script:AppMutex.ReleaseMutex() } catch {}; $script:AppMutex.Dispose() }
+}
