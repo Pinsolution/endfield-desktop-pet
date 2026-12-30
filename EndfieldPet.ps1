@@ -377,7 +377,7 @@ $script:I18N = @{
         ChkPass        = "鼠标穿透"
         TipPass        = "开启后鼠标直接穿透桌宠防误点；可从右下角托盘关闭，Alt+左键仍可拖动"
         ChkKeepAlive   = "防AFK(Beta)"
-        TipKeepAlive   = "Beta：仅当你超过 30 秒没碰键鼠且距上次满 5 分钟时，瞬闪滚轮微调 1 格并原样还回鼠标和焦点"
+        TipKeepAlive   = "Beta：仅当你超过 30 秒没碰键鼠且距上次满 45 分钟时，瞬闪滚轮微调 1 格并原样还回鼠标和焦点（实测游戏 AFK 上限约 2 小时）"
         Sec3Right      = "左键套用 · 右键删除"
         ProfileEmpty   = "暂无已保存配置，调整好参数后在下方保存"
         ProfilePh      = "输入配置名称（如：洛茜 / 拍照）"
@@ -438,7 +438,7 @@ $script:I18N = @{
         ChkPass        = "Click-Through"
         TipPass        = "Ignore mouse clicks on the pet; toggle off via system tray. Alt+Drag still works"
         ChkKeepAlive   = "AFK (Beta)"
-        TipKeepAlive   = "Beta: only when idle >30s and every 5m, briefly nudges wheel 1 notch then restores cursor & focus"
+        TipKeepAlive   = "Beta: only when idle >30s and every 45m, briefly nudges wheel 1 notch then restores cursor & focus (game AFK timeout ~2h)"
         Sec3Right      = "L-Click Apply · R-Click Delete"
         ProfileEmpty   = "No saved profiles yet. Tune parameters and save below."
         ProfilePh      = "Profile name (e.g. Rossi / Photo)"
@@ -1598,7 +1598,7 @@ $mainTimer.Add_Tick({
         Set-Status (T "StDragSaved") "#4ADE80"
     }
 
-    if ($script:cfg.KeepAlive -and (([DateTime]::UtcNow - $script:lastKeepAliveAt).TotalSeconds -ge 300) -and ([EndfieldWinApi]::GetIdleSeconds() -ge 30)) {
+    if ($script:cfg.KeepAlive -and (([DateTime]::UtcNow - $script:lastKeepAliveAt).TotalSeconds -ge 2700) -and ([EndfieldWinApi]::GetIdleSeconds() -ge 30)) {
         $script:lastKeepAliveAt = [DateTime]::UtcNow
         $kh = Get-TargetWindow
         if ($kh -ne [IntPtr]::Zero) { [EndfieldWinApi]::SendKeepAlivePulse($kh, $script:lastVisCenterX, $script:lastVisCenterY) }
