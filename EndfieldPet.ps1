@@ -1,9 +1,9 @@
 ﻿<#
 .SYNOPSIS
-    Endfield Desktop Pet (终末地无损竖屏桌宠)
+    Endfield Desktop Pet (明日方舟：终末地 无损竖屏桌宠 · 终末地工业机能风 UI)
 .DESCRIPTION
     纯 Windows 原生零依赖工具：不注入进程、不修改游戏文件、不强改游戏渲染分辨率（零黑屏）。
-    通过 Win32 SetWindowRgn 透明裁剪无边框窗口，将《明日方舟：终末地》变成可自由拖动的圆角竖屏桌面挂件。
+    通过 Win32 SetWindowRgn 透明裁剪无边框窗口，将《明日方舟：终末地》变成可自由拖动的竖屏桌面挂件。
 .NOTES
     GitHub: https://github.com/Pinsolution/endfield-desktop-pet
     License: MIT
@@ -13,22 +13,25 @@ param(
     [switch]$NoElevate
 )
 
-# 1. 自动请求管理员权限（因游戏进程通常以管理员权限运行，普通权限无法修改其窗口样式）
+# 1. 自动请求管理员权限
 $identity  = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and -not $NoElevate) {
+$isAdmin   = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $isAdmin -and -not $NoElevate) {
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = "powershell.exe"
-        $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
-        $psi.Verb = "runas"
+        $psi.FileName  = "powershell.exe"
+        $psi.Arguments = "-STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
+        $psi.Verb      = "runas"
         [System.Diagnostics.Process]::Start($psi) | Out-Null
         exit
-    } catch {
-        # 用户取消 UAC 时降级以普通权限启动并提示
-    }
+    } catch {}
 }
 
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
@@ -86,7 +89,6 @@ public class EndfieldWinApi {
     public const int  VK_LBUTTON       = 0x01;
     public const int  VK_MENU          = 0x12;
 
-    // 后台 Alt+左键 拖动（纯只读键鼠状态查询，无全局钩子、无进程注入）
     private static volatile bool _dragRunning = false;
     private static IntPtr _dragHwnd = IntPtr.Zero;
     private static Thread _dragThread = null;
@@ -171,22 +173,19 @@ public class EndfieldWinApi {
 }
 "@
 
-# 开启 Per-Monitor V2 DPI 感知（确保 2K/4K 缩放下像素裁剪与右下角停靠 100% 精准）
+# 开启 Per-Monitor V2 DPI 感知
 [EndfieldWinApi]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
-[System.Windows.Forms.Application]::EnableVisualStyles()
 
-$isAdmin   = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $stateFile = Join-Path $env:TEMP "endfield_pet_state.json"
 $cfgDir    = Join-Path $env:LOCALAPPDATA "EndfieldDesktopPet"
 $cfgFile   = Join-Path $cfgDir "config.json"
 
-# 默认配置（主打黄金竖屏：左25% / 右21%）
 $script:cfg = @{
     LeftPct  = 25
     RightPct = 21
     Corner   = 24
     TopMost  = $true
-    Dock     = 0 # 0=右下, 1=右上, 2=左上, 3=左下
+    Dock     = 0
 }
 
 if (Test-Path $cfgFile) {
@@ -267,11 +266,473 @@ function Get-RenderSize([IntPtr]$hwnd, [int]$winW, [int]$winH) {
     return @{ W = $winW; H = $winH }
 }
 
-# 应用裁剪（reposition=$true 时自动停靠到选定角落，滑动微调时保持当前拖动位置不乱跳）
+# ==================== 终末地工业机能风 WPF XAML ====================
+# 视觉语言：哑光深黑 + 纯白 + 工程亮黄(#FFE600) + 硬派直角/45度切角 + 工程网格底 + 警示斜纹
+[xml]$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ENDFIELD // DESKTOP PET"
+        Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" FontFamily="Microsoft YaHei UI">
+
+    <Window.Resources>
+        <!-- 工程点阵网格背景 -->
+        <DrawingBrush x:Key="GridBg" TileMode="Tile" Viewport="0,0,18,18" ViewportUnits="Absolute">
+            <DrawingBrush.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#0E1014">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,18,18"/>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#1C2028">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,1.2,1.2"/>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+
+        <!-- 终末地警示斜纹条 -->
+        <DrawingBrush x:Key="HazardStripe" TileMode="Tile" Viewport="0,0,12,12" ViewportUnits="Absolute">
+            <DrawingBrush.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#181A20">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,12,12"/>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#FFE600">
+                        <GeometryDrawing.Geometry>
+                            <PathGeometry Figures="M0,12 L6,0 L10,0 L4,12 Z"/>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+
+        <!-- 主按钮：终末地工程亮黄 + 硬朗悬停反白 -->
+        <Style x:Key="EfPrimaryBtn" TargetType="Button">
+            <Setter Property="Background" Value="#FFE600"/>
+            <Setter Property="Foreground" Value="#0E1014"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="#FFE600" BorderThickness="1" Padding="14,10">
+                                <Grid>
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <!-- 右下切角工业装饰三角 -->
+                                    <Polygon Points="10,0 10,10 0,10" Fill="#0E1014" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-14,-10"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#FFFFFF"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#D4BF00"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 次级按钮：哑光黑 + 锐利直角灰框 + 悬停左侧亮黄条 -->
+        <Style x:Key="EfSubBtn" TargetType="Button">
+            <Setter Property="Background" Value="#171A21"/>
+            <Setter Property="Foreground" Value="#E5E7EB"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="#2C313D" BorderThickness="1" Padding="10,8">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <Border x:Name="bar" Width="3" Background="#FFE600" HorizontalAlignment="Left" Visibility="Collapsed"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#222630"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="#FFE600"/>
+                                <Setter TargetName="bar" Property="Visibility" Value="Visible"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#12141A"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 还原按钮：红线警示机能风 -->
+        <Style x:Key="EfDangerBtn" TargetType="Button">
+            <Setter Property="Background" Value="#1B1316"/>
+            <Setter Property="Foreground" Value="#F87171"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="#5B262E" BorderThickness="1" Padding="10,8">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <Border Width="3" Background="#EF4444" HorizontalAlignment="Left"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#321A1F"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="#EF4444"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 顶部小按钮 -->
+        <Style x:Key="EfIconBtn" TargetType="Button">
+            <Setter Property="Background" Value="#171A21"/>
+            <Setter Property="Foreground" Value="#9CA3AF"/>
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Width" Value="26"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="#2A2E39" BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#FFE600"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="#FFE600"/>
+                                <Setter Property="Foreground" Value="#0E1014"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 精密工程滑块（硬朗方形滑块头 + 工业黄进度轨） -->
+        <Style x:Key="EfSlider" TargetType="Slider">
+            <Setter Property="IsMoveToPointEnabled" Value="True"/>
+            <Setter Property="Height" Value="20"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid VerticalAlignment="Center">
+                            <Border Height="4" Background="#252934" VerticalAlignment="Center"/>
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="4" Background="#FFE600"/>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Background="Transparent"/>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Cursor="Hand">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="th" Width="10" Height="16" Background="#FFFFFF" BorderBrush="#0E1014" BorderThickness="1"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="th" Property="Background" Value="#FFE600"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 工业机械拨动开关 -->
+        <Style x:Key="EfSwitch" TargetType="CheckBox">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="#E5E7EB"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="box" Width="44" Height="20" Background="#12141A" BorderBrush="#3A4050" BorderThickness="1" Padding="2">
+                                <Grid>
+                                    <TextBlock x:Name="stateTxt" Text="OFF" FontFamily="Consolas" FontSize="9.5" FontWeight="Bold" Foreground="#6B7280" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <Border x:Name="knob" Width="14" Height="14" Background="#6B7280" HorizontalAlignment="Left"/>
+                                </Grid>
+                            </Border>
+                            <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="box" Property="BorderBrush" Value="#FFE600"/>
+                                <Setter TargetName="knob" Property="Background" Value="#FFE600"/>
+                                <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
+                                <Setter TargetName="stateTxt" Property="Text" Value="ON"/>
+                                <Setter TargetName="stateTxt" Property="Foreground" Value="#FFE600"/>
+                                <Setter TargetName="stateTxt" Property="HorizontalAlignment" Value="Left"/>
+                                <Setter TargetName="stateTxt" Property="Margin" Value="3,0,0,0"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <!-- 外层硬核工业主框架 -->
+    <Border Background="{StaticResource GridBg}" BorderBrush="#343947" BorderThickness="1" Margin="8">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.55" Color="#000000"/>
+        </Border.Effect>
+
+        <Grid>
+            <!-- 顶部 3px 工程亮黄主标识线 -->
+            <Border Height="3" Background="#FFE600" VerticalAlignment="Top"/>
+
+            <StackPanel Margin="18,15,18,16">
+                <!-- 自定义终端标题栏（可拖拽） -->
+                <Grid x:Name="TitleBar" Background="Transparent" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="ENDFIELD" Foreground="#FFFFFF" FontFamily="Consolas" FontWeight="Bold" FontSize="15"/>
+                            <TextBlock Text=" // " Foreground="#FFE600" FontFamily="Consolas" FontWeight="Bold" FontSize="15"/>
+                            <TextBlock Text="PET_TERMINAL" Foreground="#9CA3AF" FontFamily="Consolas" FontSize="13" VerticalAlignment="Center"/>
+                            <Border x:Name="BadgeAdmin" Background="#FFE600" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtAdmin" Text="ADMIN" Foreground="#0E1014" FontFamily="Consolas" FontSize="10" FontWeight="Bold"/>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="ENDFIELD INDUSTRIES · VIEWPORT CONTROLLER V3" Foreground="#4B5563" FontFamily="Consolas" FontSize="9.5" Margin="0,2,0,0"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                        <Button x:Name="BtnRefresh" Style="{StaticResource EfIconBtn}" Content="R" ToolTip="重新检测游戏窗口" Margin="0,0,4,0"/>
+                        <Button x:Name="BtnMin"     Style="{StaticResource EfIconBtn}" Content="_" ToolTip="缩到系统托盘" Margin="0,0,4,0"/>
+                        <Button x:Name="BtnClose"   Style="{StaticResource EfIconBtn}" Content="X" ToolTip="缩到系统托盘（右键托盘可退出）"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 警示斜纹分割线 -->
+                <Border Height="5" Background="{StaticResource HazardStripe}" Margin="0,0,0,12" Opacity="0.85"/>
+
+                <!-- 状态读数面板 -->
+                <Border Background="#15181F" BorderBrush="#282C38" BorderThickness="1" Margin="0,0,0,14">
+                    <Grid>
+                        <Border x:Name="StatusAccent" Width="3" Background="#FFE600" HorizontalAlignment="Left"/>
+                        <StackPanel Margin="12,9,10,9">
+                            <TextBlock x:Name="TxtStatus" Text="SCANNING TARGET WINDOW..." Foreground="#F3F4F6" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="TxtSize" Text="WAIT // 请通过启动器打开游戏并切换至窗口模式" Foreground="#7C8599" FontFamily="Consolas" FontSize="11" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 01 // 预设模式 -->
+                <Grid Margin="0,0,0,7">
+                    <TextBlock Text="01 // PRESET MODES" Foreground="#FFE600" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold"/>
+                    <TextBlock Text="零黑屏 · 点击即生效" Foreground="#6B7280" FontSize="10.5" HorizontalAlignment="Right"/>
+                </Grid>
+
+                <Button x:Name="BtnGolden" Style="{StaticResource EfPrimaryBtn}" Content="▶  黄金竖屏桌宠  [ 左25% / 右21% ]" Margin="0,0,0,8"/>
+
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="BtnSym"  Grid.Column="0" Style="{StaticResource EfSubBtn}" Content="对称竖屏 [ 22% / 22% ]"/>
+                    <Button x:Name="BtnFull" Grid.Column="2" Style="{StaticResource EfSubBtn}" Content="完整无边框 [ 0% ]"/>
+                </Grid>
+
+                <!-- 02 // 视口裁剪微调 -->
+                <Grid Margin="0,0,0,7">
+                    <TextBlock Text="02 // VIEWPORT CROP" Foreground="#FFE600" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold"/>
+                    <TextBlock Text="实时无损裁剪" Foreground="#6B7280" FontSize="10.5" HorizontalAlignment="Right"/>
+                </Grid>
+
+                <Border Background="#15181F" BorderBrush="#282C38" BorderThickness="1" Padding="13,12" Margin="0,0,0,14">
+                    <StackPanel>
+                        <!-- 左裁剪 -->
+                        <Grid Margin="0,0,0,9">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="58"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="42"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="左裁剪" Foreground="#D1D5DB" FontSize="12" VerticalAlignment="Center"/>
+                            <Slider x:Name="SldLeft" Grid.Column="1" Style="{StaticResource EfSlider}" Minimum="0" Maximum="65" Value="25" IsSnapToTickEnabled="True" TickFrequency="1"/>
+                            <TextBlock x:Name="ValLeft" Grid.Column="2" Text="25%" Foreground="#FFE600" FontFamily="Consolas" FontSize="12" FontWeight="Bold" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <!-- 右裁剪 -->
+                        <Grid Margin="0,0,0,9">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="58"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="42"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="右裁剪" Foreground="#D1D5DB" FontSize="12" VerticalAlignment="Center"/>
+                            <Slider x:Name="SldRight" Grid.Column="1" Style="{StaticResource EfSlider}" Minimum="0" Maximum="65" Value="21" IsSnapToTickEnabled="True" TickFrequency="1"/>
+                            <TextBlock x:Name="ValRight" Grid.Column="2" Text="21%" Foreground="#FFE600" FontFamily="Consolas" FontSize="12" FontWeight="Bold" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <!-- 圆角 -->
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="58"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="42"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="圆角" Foreground="#D1D5DB" FontSize="12" VerticalAlignment="Center"/>
+                            <Slider x:Name="SldCorner" Grid.Column="1" Style="{StaticResource EfSlider}" Minimum="0" Maximum="44" Value="24" IsSnapToTickEnabled="True" TickFrequency="1"/>
+                            <TextBlock x:Name="ValCorner" Grid.Column="2" Text="24px" Foreground="#FFE600" FontFamily="Consolas" FontSize="12" FontWeight="Bold" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <CheckBox x:Name="ChkTop" Style="{StaticResource EfSwitch}" Content="始终置顶 (ALWAYS ON TOP)" IsChecked="True"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- 03 // 停靠矩阵 -->
+                <Grid Margin="0,0,0,7">
+                    <TextBlock Text="03 // DOCKING MATRIX" Foreground="#FFE600" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold"/>
+                    <TextBlock Text="按住 Alt+左键 自由拖动" Foreground="#6B7280" FontSize="10.5" HorizontalAlignment="Right"/>
+                </Grid>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="BtnTL" Grid.Column="0" Style="{StaticResource EfSubBtn}" Content="↖ 左上"/>
+                    <Button x:Name="BtnTR" Grid.Column="2" Style="{StaticResource EfSubBtn}" Content="↗ 右上"/>
+                    <Button x:Name="BtnBL" Grid.Column="4" Style="{StaticResource EfSubBtn}" Content="↙ 左下"/>
+                    <Button x:Name="BtnBR" Grid.Column="6" Style="{StaticResource EfSubBtn}" Content="↘ 右下"/>
+                </Grid>
+
+                <!-- 底部控制栏 -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="BtnRestore"  Grid.Column="0" Style="{StaticResource EfDangerBtn}" Content="RESET // 一键还原游戏窗口"/>
+                    <Button x:Name="BtnHideTray" Grid.Column="2" Style="{StaticResource EfSubBtn}" Content="缩到托盘" Padding="14,8"/>
+                </Grid>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>
+"@
+
+$reader = New-Object System.Xml.XmlNodeReader $xaml
+$win = [Windows.Markup.XamlReader]::Load($reader)
+
+$TitleBar     = $win.FindName("TitleBar")
+$BadgeAdmin   = $win.FindName("BadgeAdmin")
+$TxtAdmin     = $win.FindName("TxtAdmin")
+$BtnRefresh   = $win.FindName("BtnRefresh")
+$BtnMin       = $win.FindName("BtnMin")
+$BtnClose     = $win.FindName("BtnClose")
+$StatusAccent = $win.FindName("StatusAccent")
+$TxtStatus    = $win.FindName("TxtStatus")
+$TxtSize      = $win.FindName("TxtSize")
+$BtnGolden    = $win.FindName("BtnGolden")
+$BtnSym       = $win.FindName("BtnSym")
+$BtnFull      = $win.FindName("BtnFull")
+$SldLeft      = $win.FindName("SldLeft")
+$ValLeft      = $win.FindName("ValLeft")
+$SldRight     = $win.FindName("SldRight")
+$ValRight     = $win.FindName("ValRight")
+$SldCorner    = $win.FindName("SldCorner")
+$ValCorner    = $win.FindName("ValCorner")
+$ChkTop       = $win.FindName("ChkTop")
+$BtnTL        = $win.FindName("BtnTL")
+$BtnTR        = $win.FindName("BtnTR")
+$BtnBL        = $win.FindName("BtnBL")
+$BtnBR        = $win.FindName("BtnBR")
+$BtnRestore   = $win.FindName("BtnRestore")
+$BtnHideTray  = $win.FindName("BtnHideTray")
+
+function New-Brush([string]$hex) {
+    return (New-Object System.Windows.Media.BrushConverter).ConvertFromString($hex)
+}
+
+if (-not $isAdmin) {
+    $BadgeAdmin.Background = New-Brush "#EF4444"
+    $TxtAdmin.Text         = "USER"
+    $TxtAdmin.Foreground   = New-Brush "#FFFFFF"
+}
+
+function Set-Status([string]$msg, [string]$barHex) {
+    $TxtStatus.Text          = $msg
+    $StatusAccent.Background = New-Brush $barHex
+}
+
+$script:syncingUI = $false
+function Sync-Sliders {
+    $script:syncingUI = $true
+    $SldLeft.Value    = [Math]::Min(65, [Math]::Max(0, $script:cfg.LeftPct))
+    $SldRight.Value   = [Math]::Min(65, [Math]::Max(0, $script:cfg.RightPct))
+    $SldCorner.Value  = [Math]::Min(44, [Math]::Max(0, $script:cfg.Corner))
+    $ValLeft.Text     = "$($script:cfg.LeftPct)%"
+    $ValRight.Text    = "$($script:cfg.RightPct)%"
+    $ValCorner.Text   = "$($script:cfg.Corner)px"
+    $ChkTop.IsChecked = $script:cfg.TopMost
+    $script:syncingUI = $false
+}
+
 function Apply-PetCrop([bool]$reposition = $true) {
     $hwnd = Get-TargetWindow
     if ($hwnd -eq [IntPtr]::Zero) {
-        Set-Status "未检测到正在运行的 Endfield 窗口，请先打开游戏并切到窗口模式。" ([System.Drawing.Color]::FromArgb(248, 113, 113))
+        Set-Status "OFFLINE // 未检测到 Endfield 窗口，请先启动游戏" "#EF4444"
         return
     }
 
@@ -279,14 +740,13 @@ function Apply-PetCrop([bool]$reposition = $true) {
     $rPct = [int]$script:cfg.RightPct
     $rad  = [int]$script:cfg.Corner
     if (($lPct + $rPct) -ge 80) {
-        Set-Status "左右裁剪比例之和不能超过 80%。" ([System.Drawing.Color]::FromArgb(248, 113, 113))
+        Set-Status "ERR // 左右裁剪比例之和不能超过 80%" "#EF4444"
         return
     }
 
     Save-OriginalState $hwnd
     [EndfieldWinApi]::ShowWindow($hwnd, [EndfieldWinApi]::SW_RESTORE) | Out-Null
 
-    # 1. 去标题栏与边框（绝不改窗口宽高，确保零黑屏）
     $oldStyle = [EndfieldWinApi]::GetWindowLongPtr($hwnd, [EndfieldWinApi]::GWL_STYLE).ToInt64()
     $mask = [EndfieldWinApi]::WS_CAPTION -bor [EndfieldWinApi]::WS_THICKFRAME -bor [EndfieldWinApi]::WS_MINIMIZEBOX -bor [EndfieldWinApi]::WS_MAXIMIZEBOX -bor [EndfieldWinApi]::WS_SYSMENU -bor [EndfieldWinApi]::WS_BORDER
     $newStyle = $oldStyle -band (-bnot $mask)
@@ -327,26 +787,23 @@ function Apply-PetCrop([bool]$reposition = $true) {
 
     $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
     if (-not $ok -and $err -eq 5) {
-        Set-Status "权限不足：请以管理员身份运行本工具！" ([System.Drawing.Color]::FromArgb(248, 113, 113))
+        Set-Status "DENIED // 权限不足，请以管理员身份运行本工具" "#EF4444"
         return
     }
 
-    # 2. 套用圆角透明裁剪相框（裁掉底部黑边 + 左右留白，透明区域鼠标穿透）
     $rgn = [EndfieldWinApi]::CreateRoundRectRgn($cropLeft, $cropTop, $cropRight, $cropBottom, $rad, $rad)
     [EndfieldWinApi]::SetWindowRgn($hwnd, $rgn, $true) | Out-Null
-
-    # 3. 保持 Alt+左键 拖动支持
     [EndfieldWinApi]::StartAltDrag($hwnd)
     Save-Config
 
-    $lblStatusSize.Text = "渲染 ${renW}×${renH}  →  可见 ${visW}×${visH}"
-    Set-Status "已生效：左裁 ${lPct}% / 右裁 ${rPct}% / 圆角 ${rad}px" ([System.Drawing.Color]::FromArgb(74, 222, 128))
+    $TxtSize.Text = "NATIVE ${renW}x${renH}  >>  ACTIVE ${visW}x${visH}  [L:${lPct}% R:${rPct}%]"
+    Set-Status "ACTIVE // 桌宠视口已锁定 · Alt+左键可自由拖动" "#4ADE80"
 }
 
 function Restore-Window {
     $hwnd = Get-TargetWindow
     if ($hwnd -eq [IntPtr]::Zero) {
-        Set-Status "未检测到 Endfield 窗口。" ([System.Drawing.Color]::FromArgb(248, 113, 113))
+        Set-Status "OFFLINE // 未检测到 Endfield 窗口" "#EF4444"
         return
     }
 
@@ -358,7 +815,7 @@ function Restore-Window {
         $newStyle = $oldStyle -bor [EndfieldWinApi]::WS_CAPTION -bor [EndfieldWinApi]::WS_SYSMENU -bor [EndfieldWinApi]::WS_MINIMIZEBOX -bor [EndfieldWinApi]::WS_THICKFRAME
         [EndfieldWinApi]::SetWindowLongPtr($hwnd, [EndfieldWinApi]::GWL_STYLE, [IntPtr]$newStyle) | Out-Null
         [EndfieldWinApi]::SetWindowPos($hwnd, [EndfieldWinApi]::HWND_NOTOPMOST, 200, 150, 0, 0, [EndfieldWinApi]::SWP_NOSIZE -bor [EndfieldWinApi]::SWP_FRAMECHANGED -bor [EndfieldWinApi]::SWP_SHOWWINDOW) | Out-Null
-        Set-Status "已还原窗口边框并取消置顶。" ([System.Drawing.Color]::FromArgb(250, 204, 21))
+        Set-Status "RESET // 已恢复边框并取消置顶" "#FFE600"
         return
     }
 
@@ -368,318 +825,131 @@ function Restore-Window {
     $ok = [EndfieldWinApi]::SetWindowPos($hwnd, [EndfieldWinApi]::HWND_NOTOPMOST, [int]$state.Left, [int]$state.Top, [int]$state.Width, [int]$state.Height, [EndfieldWinApi]::SWP_FRAMECHANGED -bor [EndfieldWinApi]::SWP_SHOWWINDOW)
     $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
     if (-not $ok -and $err -eq 5) {
-        Set-Status "权限不足：请以管理员身份运行本工具！" ([System.Drawing.Color]::FromArgb(248, 113, 113))
+        Set-Status "DENIED // 权限不足，请以管理员身份运行" "#EF4444"
         return
     }
     Remove-Item $stateFile -Force -ErrorAction SilentlyContinue
-    $lblStatusSize.Text = "原窗口 $($state.ClientWidth)×$($state.ClientHeight)"
-    Set-Status "已完整还原窗口边框、位置并取消置顶。" ([System.Drawing.Color]::FromArgb(250, 204, 21))
+    $TxtSize.Text = "RESTORED // $($state.ClientWidth)x$($state.ClientHeight)"
+    Set-Status "RESET // 游戏窗口已完整还原" "#FFE600"
 }
 
-# ==================== 工业暗色系 GUI 构建 ====================
-$cBg       = [System.Drawing.Color]::FromArgb(24, 26, 31)
-$cCard     = [System.Drawing.Color]::FromArgb(34, 37, 44)
-$cBtn      = [System.Drawing.Color]::FromArgb(46, 50, 60)
-$cAccent   = [System.Drawing.Color]::FromArgb(250, 204, 21) # 终末地工业黄
-$cAccentFg = [System.Drawing.Color]::FromArgb(18, 20, 24)
-$cDanger   = [System.Drawing.Color]::FromArgb(65, 38, 42)
-$cDangerFg = [System.Drawing.Color]::FromArgb(252, 165, 165)
-$cText     = [System.Drawing.Color]::FromArgb(243, 244, 246)
-$cMuted    = [System.Drawing.Color]::FromArgb(156, 163, 175)
-
-$fontTitle = New-Object System.Drawing.Font("Microsoft YaHei UI", 12, [System.Drawing.FontStyle]::Bold)
-$fontBold  = New-Object System.Drawing.Font("Microsoft YaHei UI", 9.5, [System.Drawing.FontStyle]::Bold)
-$fontNorm  = New-Object System.Drawing.Font("Microsoft YaHei UI", 9, [System.Drawing.FontStyle]::Regular)
-$fontSmall = New-Object System.Drawing.Font("Microsoft YaHei UI", 8.5, [System.Drawing.FontStyle]::Regular)
-
-$form = New-Object System.Windows.Forms.Form
-$form.Text = "Endfield Desktop Pet · 终末地无损竖屏桌宠"
-$form.Size = New-Object System.Drawing.Size(430, 520)
-$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
-$form.MaximizeBox = $false
-$form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
-$form.BackColor = $cBg
-$form.ForeColor = $cText
-$form.Font = $fontNorm
-
-function New-FlatButton($text, $x, $y, $w, $h, $bg, $fg, $font) {
-    $b = New-Object System.Windows.Forms.Button
-    $b.Text = $text
-    $b.Location = New-Object System.Drawing.Point($x, $y)
-    $b.Size = New-Object System.Drawing.Size($w, $h)
-    $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $b.FlatAppearance.BorderSize = 0
-    $b.BackColor = $bg
-    $b.ForeColor = $fg
-    $b.Font = $font
-    $b.Cursor = [System.Windows.Forms.Cursors]::Hand
-    return $b
+function Refresh-Detection {
+    $hwnd = Get-TargetWindow
+    if ($hwnd -eq [IntPtr]::Zero) {
+        Set-Status "STANDBY // 未检测到 Endfield 窗口" "#FFE600"
+        $TxtSize.Text = "WAIT // 请通过启动器打开游戏并切换至窗口模式"
+    } else {
+        [EndfieldWinApi]::StartAltDrag($hwnd)
+        $r = New-Object EndfieldWinApi+RECT
+        [EndfieldWinApi]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+        $ren = Get-RenderSize $hwnd ($r.Right - $r.Left) ($r.Bottom - $r.Top)
+        Set-Status "LINKED // 已连接 Endfield 窗口" "#4ADE80"
+        $TxtSize.Text = "RENDER_CLIENT // $($ren.W)x$($ren.H)  [READY]"
+    }
 }
 
-# 顶部标题与状态卡片
-$lblTitle = New-Object System.Windows.Forms.Label
-$lblTitle.Text = "ENDFIELD DESKTOP PET"
-$lblTitle.Font = $fontTitle
-$lblTitle.ForeColor = $cAccent
-$lblTitle.Location = New-Object System.Drawing.Point(18, 14)
-$lblTitle.AutoSize = $true
-$form.Controls.Add($lblTitle)
-
-$lblBadge = New-Object System.Windows.Forms.Label
-$lblBadge.Text = if ($isAdmin) { "管理员" } else { "普通权限" }
-$lblBadge.Font = $fontSmall
-$lblBadge.ForeColor = if ($isAdmin) { [System.Drawing.Color]::FromArgb(74, 222, 128) } else { [System.Drawing.Color]::FromArgb(248, 113, 113) }
-$lblBadge.Location = New-Object System.Drawing.Point(255, 19)
-$lblBadge.AutoSize = $true
-$form.Controls.Add($lblBadge)
-
-$btnRefresh = New-FlatButton "刷新检测" 328 14 74 26 $cBtn $cText $fontSmall
-$form.Controls.Add($btnRefresh)
-
-$pnlStatus = New-Object System.Windows.Forms.Panel
-$pnlStatus.Location = New-Object System.Drawing.Point(18, 48)
-$pnlStatus.Size = New-Object System.Drawing.Size(384, 48)
-$pnlStatus.BackColor = $cCard
-$form.Controls.Add($pnlStatus)
-
-$lblStatus = New-Object System.Windows.Forms.Label
-$lblStatus.Location = New-Object System.Drawing.Point(12, 7)
-$lblStatus.Size = New-Object System.Drawing.Size(360, 18)
-$lblStatus.Font = $fontSmall
-$lblStatus.ForeColor = $cText
-$pnlStatus.Controls.Add($lblStatus)
-
-$lblStatusSize = New-Object System.Windows.Forms.Label
-$lblStatusSize.Location = New-Object System.Drawing.Point(12, 26)
-$lblStatusSize.Size = New-Object System.Drawing.Size(360, 16)
-$lblStatusSize.Font = $fontSmall
-$lblStatusSize.ForeColor = $cMuted
-$pnlStatus.Controls.Add($lblStatusSize)
-
-function Set-Status([string]$msg, [System.Drawing.Color]$color) {
-    $lblStatus.Text = $msg
-    $lblStatus.ForeColor = $color
-}
-
-# 区块 1：一键预设（点击即生效，无需回车）
-$lblPreset = New-Object System.Windows.Forms.Label
-$lblPreset.Text = "一键预设（点击即刻生效，零黑屏）"
-$lblPreset.Font = $fontSmall
-$lblPreset.ForeColor = $cMuted
-$lblPreset.Location = New-Object System.Drawing.Point(18, 108)
-$lblPreset.AutoSize = $true
-$form.Controls.Add($lblPreset)
-
-$btnGolden = New-FlatButton "★ 黄金竖屏桌宠（左25% / 右21% · 推荐）" 18 128 384 38 $cAccent $cAccentFg $fontBold
-$form.Controls.Add($btnGolden)
-
-$btnSym = New-FlatButton "对称竖屏（左22% / 右22%）" 18 174 188 34 $cBtn $cText $fontNorm
-$form.Controls.Add($btnSym)
-
-$btnFull = New-FlatButton "完整无边框（不裁剪）" 214 174 188 34 $cBtn $cText $fontNorm
-$form.Controls.Add($btnFull)
-
-# 区块 2：实时微调面板
-$pnlTune = New-Object System.Windows.Forms.Panel
-$pnlTune.Location = New-Object System.Drawing.Point(18, 220)
-$pnlTune.Size = New-Object System.Drawing.Size(384, 152)
-$pnlTune.BackColor = $cCard
-$form.Controls.Add($pnlTune)
-
-$lblLeft = New-Object System.Windows.Forms.Label
-$lblLeft.Text = "左裁剪: $($script:cfg.LeftPct)%"
-$lblLeft.Location = New-Object System.Drawing.Point(12, 14)
-$lblLeft.Size = New-Object System.Drawing.Size(92, 20)
-$pnlTune.Controls.Add($lblLeft)
-
-$tbLeft = New-Object System.Windows.Forms.TrackBar
-$tbLeft.Minimum = 0; $tbLeft.Maximum = 65; $tbLeft.Value = $script:cfg.LeftPct
-$tbLeft.TickStyle = [System.Windows.Forms.TickStyle]::None
-$tbLeft.Location = New-Object System.Drawing.Point(104, 10)
-$tbLeft.Size = New-Object System.Drawing.Size(266, 28)
-$tbLeft.BackColor = $cCard
-$pnlTune.Controls.Add($tbLeft)
-
-$lblRight = New-Object System.Windows.Forms.Label
-$lblRight.Text = "右裁剪: $($script:cfg.RightPct)%"
-$lblRight.Location = New-Object System.Drawing.Point(12, 52)
-$lblRight.Size = New-Object System.Drawing.Size(92, 20)
-$pnlTune.Controls.Add($lblRight)
-
-$tbRight = New-Object System.Windows.Forms.TrackBar
-$tbRight.Minimum = 0; $tbRight.Maximum = 65; $tbRight.Value = $script:cfg.RightPct
-$tbRight.TickStyle = [System.Windows.Forms.TickStyle]::None
-$tbRight.Location = New-Object System.Drawing.Point(104, 48)
-$tbRight.Size = New-Object System.Drawing.Size(266, 28)
-$tbRight.BackColor = $cCard
-$pnlTune.Controls.Add($tbRight)
-
-$lblCorner = New-Object System.Windows.Forms.Label
-$lblCorner.Text = "圆角: $($script:cfg.Corner)px"
-$lblCorner.Location = New-Object System.Drawing.Point(12, 90)
-$lblCorner.Size = New-Object System.Drawing.Size(92, 20)
-$pnlTune.Controls.Add($lblCorner)
-
-$tbCorner = New-Object System.Windows.Forms.TrackBar
-$tbCorner.Minimum = 0; $tbCorner.Maximum = 44; $tbCorner.Value = $script:cfg.Corner
-$tbCorner.TickStyle = [System.Windows.Forms.TickStyle]::None
-$tbCorner.Location = New-Object System.Drawing.Point(104, 86)
-$tbCorner.Size = New-Object System.Drawing.Size(266, 28)
-$tbCorner.BackColor = $cCard
-$pnlTune.Controls.Add($tbCorner)
-
-$chkTop = New-Object System.Windows.Forms.CheckBox
-$chkTop.Text = "始终置顶 (Always on Top)"
-$chkTop.Checked = $script:cfg.TopMost
-$chkTop.Location = New-Object System.Drawing.Point(14, 122)
-$chkTop.AutoSize = $true
-$chkTop.ForeColor = $cText
-$pnlTune.Controls.Add($chkTop)
-
-# 区块 3：快速停靠角落 + 一键还原
-$lblDock = New-Object System.Windows.Forms.Label
-$lblDock.Text = "一键停靠角落"
-$lblDock.Font = $fontSmall
-$lblDock.ForeColor = $cMuted
-$lblDock.Location = New-Object System.Drawing.Point(18, 382)
-$lblDock.AutoSize = $true
-$form.Controls.Add($lblDock)
-
-$btnDockTL = New-FlatButton "↖ 左上" 18  402 90 30 $cBtn $cText $fontSmall
-$btnDockTR = New-FlatButton "↗ 右上" 116 402 90 30 $cBtn $cText $fontSmall
-$btnDockBL = New-FlatButton "↙ 左下" 214 402 90 30 $cBtn $cText $fontSmall
-$btnDockBR = New-FlatButton "↘ 右下" 312 402 90 30 $cBtn $cText $fontSmall
-$form.Controls.AddRange(@($btnDockTL, $btnDockTR, $btnDockBL, $btnDockBR))
-
-$btnRestore = New-FlatButton "一键还原游戏窗口" 18 442 220 32 $cDanger $cDangerFg $fontBold
-$btnHideTray = New-FlatButton "缩到右下角托盘" 246 442 156 32 $cBtn $cText $fontNorm
-$form.Controls.AddRange(@($btnRestore, $btnHideTray))
-
-$lblHint = New-Object System.Windows.Forms.Label
-$lblHint.Text = "自由拖动：按住 Alt + 鼠标左键 即可拖动桌宠（缩到托盘仍生效）"
-$lblHint.Font = $fontSmall
-$lblHint.ForeColor = $cMuted
-$lblHint.Location = New-Object System.Drawing.Point(18, 480)
-$lblHint.AutoSize = $true
-$form.Controls.Add($lblHint)
-
-# ==================== 系统托盘图标 ====================
+# ==================== 系统托盘 ====================
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
 $notifyIcon.Icon = [System.Drawing.SystemIcons]::Application
-$notifyIcon.Text = "Endfield Desktop Pet (Alt+左键可拖动桌宠)"
+$notifyIcon.Text = "ENDFIELD PET (Alt+左键拖动桌宠)"
 $notifyIcon.Visible = $true
 
-$trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
-$miShow    = $trayMenu.Items.Add("显示控制面板")
-$miGolden  = $trayMenu.Items.Add("应用黄金竖屏 (25% / 21%)")
+$trayMenu  = New-Object System.Windows.Forms.ContextMenuStrip
+$miShow    = $trayMenu.Items.Add("显示终末地终端面板")
+$miGolden  = $trayMenu.Items.Add("黄金竖屏 (左25% / 右21%)")
 $miRestore = $trayMenu.Items.Add("一键还原游戏窗口")
 $trayMenu.Items.Add("-") | Out-Null
 $miExit    = $trayMenu.Items.Add("彻底退出工具")
 $notifyIcon.ContextMenuStrip = $trayMenu
 
 $script:allowExit = $false
-$script:syncingUI = $false
 
-function Sync-Sliders {
-    $script:syncingUI = $true
-    $tbLeft.Value   = [Math]::Min($tbLeft.Maximum, [Math]::Max($tbLeft.Minimum, $script:cfg.LeftPct))
-    $tbRight.Value  = [Math]::Min($tbRight.Maximum, [Math]::Max($tbRight.Minimum, $script:cfg.RightPct))
-    $tbCorner.Value = [Math]::Min($tbCorner.Maximum, [Math]::Max($tbCorner.Minimum, $script:cfg.Corner))
-    $lblLeft.Text   = "左裁剪: $($script:cfg.LeftPct)%"
-    $lblRight.Text  = "右裁剪: $($script:cfg.RightPct)%"
-    $lblCorner.Text = "圆角: $($script:cfg.Corner)px"
-    $chkTop.Checked = $script:cfg.TopMost
-    $script:syncingUI = $false
-}
-
-function Refresh-Detection {
-    $hwnd = Get-TargetWindow
-    if ($hwnd -eq [IntPtr]::Zero) {
-        Set-Status "未检测到 Endfield 窗口（请先启动游戏并切到窗口模式）" ([System.Drawing.Color]::FromArgb(250, 204, 21))
-        $lblStatusSize.Text = "等待游戏启动..."
-    } else {
-        [EndfieldWinApi]::StartAltDrag($hwnd)
-        $r = New-Object EndfieldWinApi+RECT
-        [EndfieldWinApi]::GetWindowRect($hwnd, [ref]$r) | Out-Null
-        $ren = Get-RenderSize $hwnd ($r.Right - $r.Left) ($r.Bottom - $r.Top)
-        Set-Status "已连接 Endfield 窗口（支持 Alt + 左键自由拖动）" ([System.Drawing.Color]::FromArgb(74, 222, 128))
-        $lblStatusSize.Text = "真实渲染画面: $($ren.W)×$($ren.H)"
-    }
+function Hide-ToTray {
+    $win.Hide()
+    $notifyIcon.ShowBalloonTip(1400, "ENDFIELD // PET", "已最小化到右下角托盘，Alt+左键仍可自由拖动桌宠", [System.Windows.Forms.ToolTipIcon]::Info)
 }
 
 # ==================== 事件绑定 ====================
-$btnRefresh.Add_Click({ Refresh-Detection })
+$TitleBar.Add_MouseLeftButtonDown({ $win.DragMove() })
+$BtnRefresh.Add_Click({ Refresh-Detection })
+$BtnMin.Add_Click({ Hide-ToTray })
+$BtnClose.Add_Click({ Hide-ToTray })
+$BtnHideTray.Add_Click({ Hide-ToTray })
 
-$btnGolden.Add_Click({
+$BtnGolden.Add_Click({
     $script:cfg.LeftPct = 25; $script:cfg.RightPct = 21; $script:cfg.Corner = 24
     Sync-Sliders; Apply-PetCrop $true
 })
 
-$btnSym.Add_Click({
+$BtnSym.Add_Click({
     $script:cfg.LeftPct = 22; $script:cfg.RightPct = 22; $script:cfg.Corner = 24
     Sync-Sliders; Apply-PetCrop $true
 })
 
-$btnFull.Add_Click({
+$BtnFull.Add_Click({
     $script:cfg.LeftPct = 0; $script:cfg.RightPct = 0; $script:cfg.Corner = 0
     Sync-Sliders; Apply-PetCrop $true
 })
 
-$tbLeft.Add_Scroll({
+$SldLeft.Add_ValueChanged({
     if ($script:syncingUI) { return }
-    $script:cfg.LeftPct = $tbLeft.Value
-    $lblLeft.Text = "左裁剪: $($script:cfg.LeftPct)%"
+    $script:cfg.LeftPct = [int]$SldLeft.Value
+    $ValLeft.Text = "$($script:cfg.LeftPct)%"
     Apply-PetCrop $false
 })
 
-$tbRight.Add_Scroll({
+$SldRight.Add_ValueChanged({
     if ($script:syncingUI) { return }
-    $script:cfg.RightPct = $tbRight.Value
-    $lblRight.Text = "右裁剪: $($script:cfg.RightPct)%"
+    $script:cfg.RightPct = [int]$SldRight.Value
+    $ValRight.Text = "$($script:cfg.RightPct)%"
     Apply-PetCrop $false
 })
 
-$tbCorner.Add_Scroll({
+$SldCorner.Add_ValueChanged({
     if ($script:syncingUI) { return }
-    $script:cfg.Corner = $tbCorner.Value
-    $lblCorner.Text = "圆角: $($script:cfg.Corner)px"
+    $script:cfg.Corner = [int]$SldCorner.Value
+    $ValCorner.Text = "$($script:cfg.Corner)px"
     Apply-PetCrop $false
 })
 
-$chkTop.Add_CheckedChanged({
+$ChkTop.Add_Checked({
     if ($script:syncingUI) { return }
-    $script:cfg.TopMost = $chkTop.Checked
-    Apply-PetCrop $false
+    $script:cfg.TopMost = $true; Apply-PetCrop $false
+})
+$ChkTop.Add_Unchecked({
+    if ($script:syncingUI) { return }
+    $script:cfg.TopMost = $false; Apply-PetCrop $false
 })
 
-$btnDockTL.Add_Click({ $script:cfg.Dock = 2; Apply-PetCrop $true })
-$btnDockTR.Add_Click({ $script:cfg.Dock = 1; Apply-PetCrop $true })
-$btnDockBL.Add_Click({ $script:cfg.Dock = 3; Apply-PetCrop $true })
-$btnDockBR.Add_Click({ $script:cfg.Dock = 0; Apply-PetCrop $true })
+$BtnTL.Add_Click({ $script:cfg.Dock = 2; Apply-PetCrop $true })
+$BtnTR.Add_Click({ $script:cfg.Dock = 1; Apply-PetCrop $true })
+$BtnBL.Add_Click({ $script:cfg.Dock = 3; Apply-PetCrop $true })
+$BtnBR.Add_Click({ $script:cfg.Dock = 0; Apply-PetCrop $true })
+$BtnRestore.Add_Click({ Restore-Window })
 
-$btnRestore.Add_Click({ Restore-Window })
-$btnHideTray.Add_Click({ $form.Hide() })
-
-$notifyIcon.Add_DoubleClick({ $form.Show(); $form.WindowState = 'Normal'; $form.Activate() })
-$miShow.Add_Click({ $form.Show(); $form.WindowState = 'Normal'; $form.Activate() })
-$miGolden.Add_Click({ $script:cfg.LeftPct = 25; $script:cfg.RightPct = 21; $script:cfg.Corner = 24; Sync-Sliders; Apply-PetCrop $true })
+$notifyIcon.Add_DoubleClick({ $win.Show(); $win.Activate() })
+$miShow.Add_Click({ $win.Show(); $win.Activate() })
+$miGolden.Add_Click({
+    $script:cfg.LeftPct = 25; $script:cfg.RightPct = 21; $script:cfg.Corner = 24
+    Sync-Sliders; Apply-PetCrop $true
+})
 $miRestore.Add_Click({ Restore-Window })
 $miExit.Add_Click({
     $script:allowExit = $true
     [EndfieldWinApi]::StopAltDrag()
     $notifyIcon.Visible = $false
     $notifyIcon.Dispose()
-    $form.Close()
+    $win.Close()
 })
 
-$form.Add_FormClosing({
-    param($sender, $e)
+$win.Add_Closing({
+    param($s, $e)
     if (-not $script:allowExit) {
         $e.Cancel = $true
-        $form.Hide()
-        $notifyIcon.ShowBalloonTip(1500, "Endfield Desktop Pet", "已最小化到系统托盘，Alt+左键仍可自由拖动桌宠（右键托盘图标可退出）", [System.Windows.Forms.ToolTipIcon]::Info)
+        Hide-ToTray
     }
 })
 
-$form.Add_Shown({ Refresh-Detection })
-[System.Windows.Forms.Application]::Run($form)
+Sync-Sliders
+$win.Add_Loaded({ Refresh-Detection })
+$win.ShowDialog() | Out-Null
