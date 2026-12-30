@@ -1417,7 +1417,6 @@ function Start-UpdateCheck {
 
 function Hide-ToTray {
     $win.Hide()
-    $notifyIcon.ShowBalloonTip(1400, "ENDFIELD // PET", (T "TrayTip"), [System.Windows.Forms.ToolTipIcon]::Info)
 }
 
 # ==================== 事件绑定 ====================
