@@ -4,8 +4,8 @@
 
 将《明日方舟：终末地》（Arknights: Endfield）PC 端最小窗口化后，**无损裁剪成圆角竖屏桌面挂件**的 Windows 原生小工具（终末地工业机能风 WPF 界面）。
 
-<p align="center"><img src="assets/preview.jpg" width="420" alt="效果图：圆角竖屏桌宠停靠在桌面右下角"></p>
-<p align="center"><sub>实际效果：游戏原生 640×480 窗口 → 黄金竖屏裁剪（左25% / 右21%）+ 圆角 + 右下角置顶</sub></p>
+<p align="center"><img src="assets/preview.gif" width="400" alt="动图演示：圆角竖屏桌宠停靠在桌面右下角"></p>
+<p align="center"><sub>实际动态效果：游戏原生 640×480 窗口 → 黄金竖屏裁剪（左25% / 右21%）+ 圆角 + 右下角置顶</sub></p>
 
 > **核心特色：零黑屏 · 零依赖 · 启动无黑窗 · 不注入进程 · 不改游戏文件 · 裁掉区域鼠标穿透 · 支持 `Alt + 左键` 自由拖动**
 
