@@ -13,7 +13,7 @@ param(
     [switch]$NoElevate
 )
 
-$AppVersion = "1.1.0"
+$AppVersion = "1.1.1"
 $RepoSlug   = "Pinsolution/endfield-desktop-pet"
 
 # 检测是否以 ps2exe 编译的单文件 exe 运行
@@ -111,6 +111,7 @@ public class EndfieldWinApi {
     [DllImport("gdi32.dll")]  public static extern IntPtr CreateRoundRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
     [DllImport("user32.dll", SetLastError = true)] public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
 
@@ -129,6 +130,33 @@ public class EndfieldWinApi {
     public const long WS_EX_TRANSPARENT = 0x00000020L;
     public const long WS_EX_LAYERED     = 0x00080000L;
     public const uint LWA_ALPHA         = 0x00000002;
+    public const uint WM_MOUSEMOVE      = 0x0200;
+    public const uint WM_MOUSEWHEEL     = 0x020A;
+
+    public static void SendKeepAlivePulse(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return;
+        RECT r;
+        if (!GetWindowRect(hwnd, out r)) return;
+        int sx = (r.Left + r.Right) / 2;
+        int sy = (r.Top + r.Bottom) / 2;
+        int cw = Math.Max(10, (r.Right - r.Left) / 2);
+        int ch = Math.Max(10, (r.Bottom - r.Top) / 2);
+        IntPtr lParamScreen = (IntPtr)((sy << 16) | (sx & 0xFFFF));
+        IntPtr lParamClient1 = (IntPtr)((ch << 16) | (cw & 0xFFFF));
+        IntPtr lParamClient2 = (IntPtr)((ch << 16) | ((cw + 1) & 0xFFFF));
+        IntPtr wWheelUp   = (IntPtr)(120 << 16);
+        IntPtr wWheelDown = (IntPtr)((-120) << 16);
+
+        ThreadPool.QueueUserWorkItem(_ => {
+            try {
+                PostMessage(hwnd, WM_MOUSEMOVE, IntPtr.Zero, lParamClient1);
+                PostMessage(hwnd, WM_MOUSEWHEEL, wWheelUp, lParamScreen);
+                Thread.Sleep(400);
+                PostMessage(hwnd, WM_MOUSEWHEEL, wWheelDown, lParamScreen);
+                PostMessage(hwnd, WM_MOUSEMOVE, IntPtr.Zero, lParamClient2);
+            } catch {}
+        });
+    }
 
     public static readonly IntPtr HWND_TOPMOST   = new IntPtr(-1);
     public static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
@@ -264,6 +292,7 @@ $script:cfg = [ordered]@{
     Opacity      = 100
     TopMost      = $true
     ClickThrough = $false
+    KeepAlive    = $false
     Dock         = 0
     CustomX      = $null
     CustomY      = $null
@@ -280,6 +309,7 @@ if (Test-Path $cfgFile) {
         if ($null -ne $loaded.Opacity)      { $script:cfg.Opacity      = [int]$loaded.Opacity }
         if ($null -ne $loaded.TopMost)      { $script:cfg.TopMost      = [bool]$loaded.TopMost }
         if ($null -ne $loaded.ClickThrough) { $script:cfg.ClickThrough = [bool]$loaded.ClickThrough }
+        if ($null -ne $loaded.KeepAlive)    { $script:cfg.KeepAlive    = [bool]$loaded.KeepAlive }
         if ($null -ne $loaded.Dock)         { $script:cfg.Dock         = [int]$loaded.Dock }
         if ($null -ne $loaded.CustomX)      { $script:cfg.CustomX      = [int]$loaded.CustomX }
         if ($null -ne $loaded.CustomY)      { $script:cfg.CustomY      = [int]$loaded.CustomY }
@@ -319,6 +349,8 @@ $script:I18N = @{
         ChkTop         = "始终置顶"
         ChkPass        = "鼠标穿透"
         TipPass        = "开启后鼠标直接穿透桌宠防误点；可从右下角托盘关闭，Alt+左键仍可拖动"
+        ChkKeepAlive   = "防AFK保活"
+        TipKeepAlive   = "实验性：每 3 分钟后台发送一次轻微滚轮上下微调，不抢鼠标焦点（缩到托盘仍生效）"
         Sec3Right      = "左键套用 · 右键删除"
         ProfileEmpty   = "暂无已保存配置，调整好参数后在下方保存"
         ProfilePh      = "输入配置名称（如：洛茜 / 拍照）"
@@ -339,6 +371,7 @@ $script:I18N = @{
         TrayShow       = "显示终末地终端面板"
         TrayGolden     = "黄金竖屏 (左25% / 右21%)"
         TrayPass       = "鼠标穿透（防误点）"
+        TrayKeepAlive  = "防 AFK 保活（每3分钟）"
         TrayRestore    = "一键还原游戏窗口"
         TrayExit       = "彻底退出工具"
         TrayTip        = "已最小化到右下角托盘，Alt+左键仍可自由拖动桌宠"
@@ -347,6 +380,8 @@ $script:I18N = @{
         StLinked       = "LINKED // 已连接 Endfield 窗口"
         StActive       = "ACTIVE // 桌宠视口已锁定 · Alt+左键可自由拖动"
         StDragSaved    = "SAVED // 已记住新的拖动位置"
+        StKeepAliveOn  = "ALIVE // 已开启防 AFK 保活（已发送一次轻微滚轮测试）"
+        StKeepAliveOff = "ALIVE // 已关闭防 AFK 保活"
         StReset        = "RESET // 游戏窗口已完整还原"
         StDenied       = "DENIED // 权限不足，请以管理员身份运行本工具"
         StCropErr      = "ERR // 左右裁剪比例之和不能超过 80%"
@@ -375,6 +410,8 @@ $script:I18N = @{
         ChkTop         = "Always Top"
         ChkPass        = "Click-Through"
         TipPass        = "Ignore mouse clicks on the pet; toggle off via system tray. Alt+Drag still works"
+        ChkKeepAlive   = "Anti-AFK"
+        TipKeepAlive   = "Experimental: sends a subtle background wheel pulse every 3 min without stealing focus (works in tray)"
         Sec3Right      = "L-Click Apply · R-Click Delete"
         ProfileEmpty   = "No saved profiles yet. Tune parameters and save below."
         ProfilePh      = "Profile name (e.g. Rossi / Photo)"
@@ -395,6 +432,7 @@ $script:I18N = @{
         TrayShow       = "Show Terminal Panel"
         TrayGolden     = "Golden Portrait (25% / 21%)"
         TrayPass       = "Click-Through Mode"
+        TrayKeepAlive  = "Anti-AFK Keep-Alive (3m)"
         TrayRestore    = "Restore Game Window"
         TrayExit       = "Exit Tool"
         TrayTip        = "Minimized to tray. Alt+LMB drag stays active."
@@ -403,6 +441,8 @@ $script:I18N = @{
         StLinked       = "LINKED // Connected to Endfield window"
         StActive       = "ACTIVE // Pet viewport locked · Alt+LMB to drag"
         StDragSaved    = "SAVED // Custom drag position remembered"
+        StKeepAliveOn  = "ALIVE // Anti-AFK enabled (test wheel pulse sent)"
+        StKeepAliveOff = "ALIVE // Anti-AFK disabled"
         StReset        = "RESET // Game window restored"
         StDenied       = "DENIED // Run as Administrator to control game window"
         StCropErr      = "ERR // Left + Right crop cannot exceed 80%"
@@ -861,9 +901,11 @@ function Get-RenderSize([IntPtr]$hwnd, [int]$winW, [int]$winH) {
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox x:Name="ChkTop"  Grid.Column="0" Style="{StaticResource EfSwitch}" Content="始终置顶" IsChecked="True"/>
-                            <CheckBox x:Name="ChkPass" Grid.Column="1" Style="{StaticResource EfSwitch}" Content="鼠标穿透" IsChecked="False"/>
+                            <CheckBox x:Name="ChkTop"       Grid.Column="0" Style="{StaticResource EfSwitch}" Content="始终置顶" IsChecked="True"/>
+                            <CheckBox x:Name="ChkPass"      Grid.Column="1" Style="{StaticResource EfSwitch}" Content="鼠标穿透" IsChecked="False"/>
+                            <CheckBox x:Name="ChkKeepAlive" Grid.Column="2" Style="{StaticResource EfSwitch}" Content="防AFK保活" IsChecked="False"/>
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -968,6 +1010,7 @@ $SldOpacity      = $win.FindName("SldOpacity")
 $ValOpacity      = $win.FindName("ValOpacity")
 $ChkTop          = $win.FindName("ChkTop")
 $ChkPass         = $win.FindName("ChkPass")
+$ChkKeepAlive    = $win.FindName("ChkKeepAlive")
 $LblSec3Right    = $win.FindName("LblSec3Right")
 $WrapProfiles    = $win.FindName("WrapProfiles")
 $TxtProfileEmpty = $win.FindName("TxtProfileEmpty")
@@ -1023,6 +1066,8 @@ $miShow    = $trayMenu.Items.Add("显示终末地终端面板")
 $miGolden  = $trayMenu.Items.Add("黄金竖屏 (左25% / 右21%)")
 $miPass    = $trayMenu.Items.Add("鼠标穿透（防误点）")
 $miPass.CheckOnClick = $true
+$miKeepAlive = $trayMenu.Items.Add("防 AFK 保活（每3分钟）")
+$miKeepAlive.CheckOnClick = $true
 $miRestore = $trayMenu.Items.Add("一键还原游戏窗口")
 $trayMenu.Items.Add("-") | Out-Null
 $miExit    = $trayMenu.Items.Add("彻底退出工具")
@@ -1040,8 +1085,10 @@ function Sync-Controls {
     $ValCorner.Text    = "$($script:cfg.Corner)px"
     $ValOpacity.Text   = "$($script:cfg.Opacity)%"
     $ChkTop.IsChecked  = [bool]$script:cfg.TopMost
-    $ChkPass.IsChecked = [bool]$script:cfg.ClickThrough
-    $miPass.Checked    = [bool]$script:cfg.ClickThrough
+    $ChkPass.IsChecked      = [bool]$script:cfg.ClickThrough
+    $miPass.Checked         = [bool]$script:cfg.ClickThrough
+    $ChkKeepAlive.IsChecked = [bool]$script:cfg.KeepAlive
+    $miKeepAlive.Checked    = [bool]$script:cfg.KeepAlive
     $script:syncingUI = $false
 }
 
@@ -1065,6 +1112,8 @@ function Apply-Language {
     $ChkTop.Content           = T "ChkTop"
     $ChkPass.Content          = T "ChkPass"
     $ChkPass.ToolTip          = T "TipPass"
+    $ChkKeepAlive.Content     = T "ChkKeepAlive"
+    $ChkKeepAlive.ToolTip     = T "TipKeepAlive"
     $LblSec3Right.Text        = T "Sec3Right"
     $TxtProfileEmpty.Text     = T "ProfileEmpty"
     $TxtProfileName.ToolTip   = T "ProfilePh"
@@ -1080,6 +1129,7 @@ function Apply-Language {
     $miShow.Text              = T "TrayShow"
     $miGolden.Text            = T "TrayGolden"
     $miPass.Text              = T "TrayPass"
+    $miKeepAlive.Text         = T "TrayKeepAlive"
     $miRestore.Text           = T "TrayRestore"
     $miExit.Text              = T "TrayExit"
 }
@@ -1417,6 +1467,31 @@ $ChkPass.Add_Unchecked({
     $script:cfg.ClickThrough = $false; $miPass.Checked = $false; Apply-PetCrop $false
 })
 
+$script:lastKeepAliveAt = [DateTime]::UtcNow
+
+function Set-KeepAliveState([bool]$enabled) {
+    $script:cfg.KeepAlive = $enabled
+    $miKeepAlive.Checked  = $enabled
+    Save-Config
+    if ($enabled) {
+        $script:lastKeepAliveAt = [DateTime]::UtcNow
+        $h = Get-TargetWindow
+        if ($h -ne [IntPtr]::Zero) { [EndfieldWinApi]::SendKeepAlivePulse($h) }
+        Set-Status (T "StKeepAliveOn") "#4ADE80"
+    } else {
+        Set-Status (T "StKeepAliveOff") "#FFE600"
+    }
+}
+
+$ChkKeepAlive.Add_Checked({
+    if ($script:syncingUI) { return }
+    Set-KeepAliveState $true
+})
+$ChkKeepAlive.Add_Unchecked({
+    if ($script:syncingUI) { return }
+    Set-KeepAliveState $false
+})
+
 $BtnSaveProf.Add_Click({
     $name = $TxtProfileName.Text.Trim()
     if ([string]::IsNullOrWhiteSpace($name)) {
@@ -1459,6 +1534,13 @@ $miPass.Add_Click({
     Sync-Controls
     Apply-PetCrop $false
 })
+$miKeepAlive.Add_Click({
+    $enabled = [bool]$miKeepAlive.Checked
+    $script:syncingUI = $true
+    $ChkKeepAlive.IsChecked = $enabled
+    $script:syncingUI = $false
+    Set-KeepAliveState $enabled
+})
 $miRestore.Add_Click({ Restore-Window })
 $miExit.Add_Click({ $win.Close() })
 
@@ -1485,6 +1567,12 @@ $mainTimer.Add_Tick({
         $script:cfg.CustomY = $dy + $script:lastCropTop
         Save-Config
         Set-Status (T "StDragSaved") "#4ADE80"
+    }
+
+    if ($script:cfg.KeepAlive -and (([DateTime]::UtcNow - $script:lastKeepAliveAt).TotalSeconds -ge 180)) {
+        $script:lastKeepAliveAt = [DateTime]::UtcNow
+        $kh = Get-TargetWindow
+        if ($kh -ne [IntPtr]::Zero) { [EndfieldWinApi]::SendKeepAlivePulse($kh) }
     }
 
     if ($script:updSync.Done) {
