@@ -13,7 +13,7 @@ param(
     [switch]$NoElevate
 )
 
-$AppVersion = "1.2.0"
+$AppVersion = "1.2.1"
 $RepoSlug   = "Pinsolution/endfield-desktop-pet"
 
 # 检测是否以 ps2exe 编译的单文件 exe 运行
@@ -265,6 +265,13 @@ public class EndfieldWinApi {
         _dragHwnd = IntPtr.Zero;
     }
 
+    public static uint GetWindowPid(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero) return 0;
+        uint pid = 0;
+        GetWindowThreadProcessId(hwnd, out pid);
+        return pid;
+    }
+
     public static List<IntPtr> FindEndfieldWindows() {
         var result = new List<IntPtr>();
         EnumWindows((hWnd, lParam) => {
@@ -297,6 +304,117 @@ public class EndfieldWinApi {
             return true;
         }, IntPtr.Zero);
         return result;
+    }
+}
+
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+internal class EfMMDeviceEnumerator {}
+
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IEfMMDeviceEnumerator {
+    int NotImpl1();
+    [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IEfMMDevice ppDevice);
+}
+
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IEfMMDevice {
+    [PreserveSig] int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+}
+
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IEfAudioSessionManager2 {
+    int NotImpl1(); int NotImpl2();
+    [PreserveSig] int GetSessionEnumerator(out IEfAudioSessionEnumerator SessionEnum);
+}
+
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IEfAudioSessionEnumerator {
+    [PreserveSig] int GetCount(out int SessionCount);
+    [PreserveSig] int GetSession(int SessionCount, out IEfAudioSessionControl2 Session);
+}
+
+[Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IEfAudioSessionControl2 {
+    int NotImpl0(); int NotImpl1(); int NotImpl2(); int NotImpl3(); int NotImpl4();
+    int NotImpl5(); int NotImpl6(); int NotImpl7(); int NotImpl8();
+    int NotImpl9(); int NotImpl10();
+    [PreserveSig] int GetProcessId(out uint pRetVal);
+}
+
+[Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IEfSimpleAudioVolume {
+    [PreserveSig] int SetMasterVolume(float fLevel, ref Guid EventContext);
+    [PreserveSig] int GetMasterVolume(out float pfLevel);
+    [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid EventContext);
+    [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+}
+
+public static class EndfieldAudio {
+    public static bool SetProcessMute(uint targetPid, bool mute) {
+        if (targetPid == 0) return false;
+        bool touched = false;
+        try {
+            var en = (IEfMMDeviceEnumerator)(new EfMMDeviceEnumerator());
+            IEfMMDevice dev;
+            if (en.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return false;
+            Guid iid = typeof(IEfAudioSessionManager2).GUID;
+            object o;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0 || o == null) return false;
+            var mgr = (IEfAudioSessionManager2)o;
+            IEfAudioSessionEnumerator se;
+            if (mgr.GetSessionEnumerator(out se) != 0 || se == null) return false;
+            int cnt = 0;
+            se.GetCount(out cnt);
+            Guid ctx = Guid.Empty;
+            for (int i = 0; i < cnt; i++) {
+                IEfAudioSessionControl2 sc;
+                if (se.GetSession(i, out sc) == 0 && sc != null) {
+                    uint pid = 0;
+                    sc.GetProcessId(out pid);
+                    if (pid == targetPid) {
+                        var vol = sc as IEfSimpleAudioVolume;
+                        if (vol != null) {
+                            vol.SetMute(mute, ref ctx);
+                            touched = true;
+                        }
+                    }
+                }
+            }
+        } catch {}
+        return touched;
+    }
+
+    public static bool GetProcessMute(uint targetPid) {
+        if (targetPid == 0) return false;
+        try {
+            var en = (IEfMMDeviceEnumerator)(new EfMMDeviceEnumerator());
+            IEfMMDevice dev;
+            if (en.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return false;
+            Guid iid = typeof(IEfAudioSessionManager2).GUID;
+            object o;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0 || o == null) return false;
+            var mgr = (IEfAudioSessionManager2)o;
+            IEfAudioSessionEnumerator se;
+            if (mgr.GetSessionEnumerator(out se) != 0 || se == null) return false;
+            int cnt = 0;
+            se.GetCount(out cnt);
+            for (int i = 0; i < cnt; i++) {
+                IEfAudioSessionControl2 sc;
+                if (se.GetSession(i, out sc) == 0 && sc != null) {
+                    uint pid = 0;
+                    sc.GetProcessId(out pid);
+                    if (pid == targetPid) {
+                        var vol = sc as IEfSimpleAudioVolume;
+                        if (vol != null) {
+                            bool m = false;
+                            vol.GetMute(out m);
+                            return m;
+                        }
+                    }
+                }
+            }
+        } catch {}
+        return false;
     }
 }
 "@
@@ -378,6 +496,8 @@ $script:I18N = @{
         TipPass        = "开启后鼠标直接穿透桌宠防误点；可从右下角托盘关闭，Alt+左键仍可拖动"
         ChkKeepAlive   = "防AFK(Beta)"
         TipKeepAlive   = "Beta：仅当你超过 30 秒没碰键鼠且距上次满 45 分钟时，瞬闪滚轮微调 1 格并原样还回鼠标和焦点（实测游戏 AFK 上限约 2 小时）"
+        ChkMute        = "静音游戏"
+        TipMute        = "通过 Windows 音量合成器单独静音/恢复 Endfield 进程，不影响其他软件声音"
         Sec3Right      = "左键套用 · 右键删除"
         ProfileEmpty   = "暂无已保存配置，调整好参数后在下方保存"
         ProfilePh      = "输入配置名称（如：洛茜 / 拍照）"
@@ -412,6 +532,7 @@ $script:I18N = @{
         TrayGolden     = "黄金竖屏 (左25% / 右21%)"
         TrayPass       = "鼠标穿透（防误点）"
         TrayKeepAlive  = "防 AFK 保活 (Beta · 闲置触发)"
+        TrayMute       = "静音游戏（音量合成器）"
         TrayRestore    = "一键还原游戏窗口"
         TrayExit       = "彻底退出工具"
         TrayTip        = "已最小化到右下角托盘，Alt+左键仍可自由拖动桌宠"
@@ -422,6 +543,9 @@ $script:I18N = @{
         StDragSaved    = "SAVED // 已记住新的拖动位置"
         StKeepAliveOn  = "BETA // 已开启防 AFK（已瞬闪测试一次，之后仅在闲置时触发）"
         StKeepAliveOff = "ALIVE // 已关闭防 AFK 保活"
+        StMuteOn       = "AUDIO // 已单独静音 Endfield 游戏进程"
+        StMuteOff      = "AUDIO // 已恢复 Endfield 游戏声音"
+        StMuteNoAudio  = "AUDIO // 未找到游戏音频会话（游戏尚未出声或未运行）"
         StReset        = "RESET // 游戏窗口已完整还原"
         StDenied       = "DENIED // 权限不足，请以管理员身份运行本工具"
         StCropErr      = "ERR // 左右裁剪比例之和不能超过 80%"
@@ -452,6 +576,8 @@ $script:I18N = @{
         TipPass        = "Ignore mouse clicks on the pet; toggle off via system tray. Alt+Drag still works"
         ChkKeepAlive   = "AFK (Beta)"
         TipKeepAlive   = "Beta: only when idle >30s and every 45m, briefly nudges wheel 1 notch then restores cursor & focus (game AFK timeout ~2h)"
+        ChkMute        = "Mute Game"
+        TipMute        = "Mute/unmute only the Endfield process via Windows Volume Mixer without affecting other apps"
         Sec3Right      = "L-Click Apply · R-Click Delete"
         ProfileEmpty   = "No saved profiles yet. Tune parameters and save below."
         ProfilePh      = "Profile name (e.g. Rossi / Photo)"
@@ -486,6 +612,7 @@ $script:I18N = @{
         TrayGolden     = "Golden Portrait (25% / 21%)"
         TrayPass       = "Click-Through Mode"
         TrayKeepAlive  = "Anti-AFK (Beta · Idle Only)"
+        TrayMute       = "Mute Game (Volume Mixer)"
         TrayRestore    = "Restore Game Window"
         TrayExit       = "Exit Tool"
         TrayTip        = "Minimized to tray. Alt+LMB drag stays active."
@@ -496,6 +623,9 @@ $script:I18N = @{
         StDragSaved    = "SAVED // Custom drag position remembered"
         StKeepAliveOn  = "BETA // Anti-AFK on (test pulse sent; auto-runs only when idle)"
         StKeepAliveOff = "ALIVE // Anti-AFK disabled"
+        StMuteOn       = "AUDIO // Endfield process muted"
+        StMuteOff      = "AUDIO // Endfield audio restored"
+        StMuteNoAudio  = "AUDIO // Game audio session not found yet"
         StReset        = "RESET // Game window restored"
         StDenied       = "DENIED // Run as Administrator to control game window"
         StCropErr      = "ERR // Left + Right crop cannot exceed 80%"
@@ -951,14 +1081,19 @@ function Get-RenderSize([IntPtr]$hwnd, [int]$winW, [int]$winH) {
                         </Grid>
 
                         <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="7"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox x:Name="ChkTop"       Grid.Column="0" Style="{StaticResource EfSwitch}" Content="始终置顶" IsChecked="True"/>
-                            <CheckBox x:Name="ChkPass"      Grid.Column="1" Style="{StaticResource EfSwitch}" Content="鼠标穿透" IsChecked="False"/>
-                            <CheckBox x:Name="ChkKeepAlive" Grid.Column="2" Style="{StaticResource EfSwitch}" Content="防AFK保活" IsChecked="False"/>
+                            <CheckBox x:Name="ChkTop"       Grid.Row="0" Grid.Column="0" Style="{StaticResource EfSwitch}" Content="始终置顶" IsChecked="True"/>
+                            <CheckBox x:Name="ChkPass"      Grid.Row="0" Grid.Column="1" Style="{StaticResource EfSwitch}" Content="鼠标穿透" IsChecked="False"/>
+                            <CheckBox x:Name="ChkMute"      Grid.Row="2" Grid.Column="0" Style="{StaticResource EfSwitch}" Content="静音游戏" IsChecked="False"/>
+                            <CheckBox x:Name="ChkKeepAlive" Grid.Row="2" Grid.Column="1" Style="{StaticResource EfSwitch}" Content="防AFK(Beta)" IsChecked="False"/>
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -1092,6 +1227,7 @@ $SldOpacity      = $win.FindName("SldOpacity")
 $ValOpacity      = $win.FindName("ValOpacity")
 $ChkTop          = $win.FindName("ChkTop")
 $ChkPass         = $win.FindName("ChkPass")
+$ChkMute         = $win.FindName("ChkMute")
 $ChkKeepAlive    = $win.FindName("ChkKeepAlive")
 $LblSec3Right    = $win.FindName("LblSec3Right")
 $WrapProfiles    = $win.FindName("WrapProfiles")
@@ -1153,8 +1289,10 @@ $miShow    = $trayMenu.Items.Add("显示终末地终端面板")
 $miGolden  = $trayMenu.Items.Add("黄金竖屏 (左25% / 右21%)")
 $miPass    = $trayMenu.Items.Add("鼠标穿透（防误点）")
 $miPass.CheckOnClick = $true
-$miKeepAlive = $trayMenu.Items.Add("防 AFK 保活（每3分钟）")
+$miKeepAlive = $trayMenu.Items.Add("防 AFK 保活 (Beta · 闲置触发)")
 $miKeepAlive.CheckOnClick = $true
+$miMute    = $trayMenu.Items.Add("静音游戏（音量合成器）")
+$miMute.CheckOnClick = $true
 $miRestore = $trayMenu.Items.Add("一键还原游戏窗口")
 $trayMenu.Items.Add("-") | Out-Null
 $miExit    = $trayMenu.Items.Add("彻底退出工具")
@@ -1201,6 +1339,8 @@ function Apply-Language {
     $ChkPass.ToolTip          = T "TipPass"
     $ChkKeepAlive.Content     = T "ChkKeepAlive"
     $ChkKeepAlive.ToolTip     = T "TipKeepAlive"
+    $ChkMute.Content          = T "ChkMute"
+    $ChkMute.ToolTip          = T "TipMute"
     $LblSec3Right.Text        = T "Sec3Right"
     $TxtProfileEmpty.Text     = T "ProfileEmpty"
     $TxtProfileName.ToolTip   = T "ProfilePh"
@@ -1221,6 +1361,7 @@ function Apply-Language {
     $miGolden.Text            = T "TrayGolden"
     $miPass.Text              = T "TrayPass"
     $miKeepAlive.Text         = T "TrayKeepAlive"
+    $miMute.Text              = T "TrayMute"
     $miRestore.Text           = T "TrayRestore"
     $miExit.Text              = T "TrayExit"
 }
@@ -1393,6 +1534,14 @@ function Refresh-Detection {
         $ren = Get-RenderSize $hwnd ($r.Right - $r.Left) ($r.Bottom - $r.Top)
         Set-Status (T "StLinked") "#4ADE80"
         $TxtSize.Text = "RENDER_CLIENT // $($ren.W)x$($ren.H) [READY]"
+        $pidVal = [EndfieldWinApi]::GetWindowPid($hwnd)
+        if ($pidVal -gt 0) {
+            $m = [EndfieldAudio]::GetProcessMute($pidVal)
+            $script:syncingUI = $true
+            $ChkMute.IsChecked = $m
+            $miMute.Checked    = $m
+            $script:syncingUI = $false
+        }
     }
 }
 
@@ -1689,6 +1838,38 @@ $ChkKeepAlive.Add_Unchecked({
     Set-KeepAliveState $false
 })
 
+function Set-GameMuteState([bool]$mute) {
+    $h = Get-TargetWindow
+    $pidVal = if ($h -ne [IntPtr]::Zero) { [EndfieldWinApi]::GetWindowPid($h) } else { 0 }
+    if ($pidVal -eq 0) {
+        $p = Get-Process -Name "Endfield" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($p) { $pidVal = [uint32]$p.Id }
+    }
+    if ($pidVal -eq 0) {
+        Set-Status (T "StOffline") "#EF4444"
+        return
+    }
+    $ok = [EndfieldAudio]::SetProcessMute($pidVal, $mute)
+    $script:syncingUI = $true
+    $ChkMute.IsChecked = $mute
+    $miMute.Checked    = $mute
+    $script:syncingUI = $false
+    if ($ok) {
+        Set-Status (if ($mute) { T "StMuteOn" } else { T "StMuteOff" }) (if ($mute) { "#FFE600" } else { "#4ADE80" })
+    } else {
+        Set-Status (T "StMuteNoAudio") "#FACC15"
+    }
+}
+
+$ChkMute.Add_Checked({
+    if ($script:syncingUI) { return }
+    Set-GameMuteState $true
+})
+$ChkMute.Add_Unchecked({
+    if ($script:syncingUI) { return }
+    Set-GameMuteState $false
+})
+
 $BtnSaveProf.Add_Click({
     $name = $TxtProfileName.Text.Trim()
     if ([string]::IsNullOrWhiteSpace($name)) {
@@ -1741,6 +1922,9 @@ $miKeepAlive.Add_Click({
     $ChkKeepAlive.IsChecked = $enabled
     $script:syncingUI = $false
     Set-KeepAliveState $enabled
+})
+$miMute.Add_Click({
+    Set-GameMuteState ([bool]$miMute.Checked)
 })
 $miRestore.Add_Click({ Restore-Window })
 $miExit.Add_Click({ $win.Close() })
